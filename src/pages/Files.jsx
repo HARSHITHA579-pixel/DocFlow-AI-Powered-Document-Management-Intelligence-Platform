@@ -8,20 +8,64 @@ import {
   ArrowUpDown,
   Filter,
   Star,
-  FileText
+  FileText,
+  GripVertical
 } from 'lucide-react';
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragOverlay
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  rectSortingStrategy,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable';
 import { useDocs } from '../context/DocContext';
 import { docService } from '../services/api';
 import FileCard from '../components/FileCard';
+import SortableFileCard from '../components/SortableFileCard';
+
+// Consistent ID helper
+const getDocId = (f) => String(f.id || f.fileId || f.filePath);
 
 export default function Files({ onOpenUpload }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const { files, loading, deleteFile, toggleStar } = useDocs();
+  const {
+    files,
+    displayedFiles,
+    searchQuery,
+    clearSearch,
+    isSearching,
+    searchError,
+    loading,
+    deleteFile,
+    toggleStar,
+    reorderFiles
+  } = useDocs();
   const [viewMode, setViewMode] = useState('grid');
   const [activeTypeFilter, setActiveTypeFilter] = useState(searchParams.get('type') || 'all');
-  const [sortBy, setSortBy] = useState('date-desc');
+  const [sortBy, setSortBy] = useState('manual');
+  const [activeDragFile, setActiveDragFile] = useState(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 5,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
 
   const starredOnly = searchParams.get('filter') === 'starred';
   const categoryParam = searchParams.get('category');
@@ -32,10 +76,8 @@ export default function Files({ onOpenUpload }) {
     }
   }, [searchParams]);
 
-  const handleDelete = async (fileId) => {
-    if (window.confirm('Delete this file permanently from Supabase?')) {
-      await deleteFile(fileId);
-    }
+  const handleDelete = async (fileOrId) => {
+    await deleteFile(fileOrId);
   };
 
   const handleToggleStar = async (fileId) => {
@@ -46,8 +88,11 @@ export default function Files({ onOpenUpload }) {
     await docService.downloadFileLocally(file);
   };
 
+  // Base list is displayedFiles if searching, otherwise files
+  const baseFiles = displayedFiles;
+
   // Filter logic
-  const filteredFiles = files.filter((file) => {
+  const filteredFiles = baseFiles.filter((file) => {
     if (starredOnly && !file.starred) return false;
     if (categoryParam && !file.category.toLowerCase().includes(categoryParam.toLowerCase())) return false;
     if (activeTypeFilter === 'all') return true;
@@ -57,6 +102,7 @@ export default function Files({ onOpenUpload }) {
 
   // Sort logic
   const sortedFiles = [...filteredFiles].sort((a, b) => {
+    if (sortBy === 'manual') return (a.sortOrder ?? 999999) - (b.sortOrder ?? 999999);
     if (sortBy === 'date-desc') return new Date(b.uploadDate) - new Date(a.uploadDate);
     if (sortBy === 'date-asc') return new Date(a.uploadDate) - new Date(b.uploadDate);
     if (sortBy === 'name-asc') return a.fileName.localeCompare(b.fileName);
@@ -65,6 +111,35 @@ export default function Files({ onOpenUpload }) {
     if (sortBy === 'size-asc') return a.size - b.size;
     return 0;
   });
+
+  const isManualSort = sortBy === 'manual';
+  const isDragDisabled = !isManualSort || Boolean(searchQuery.trim());
+  console.log('FILES PAGE', { isDragDisabled, sortBy, searchQuery });
+  const handleDragStart = (event) => {
+    console.log('DRAG START', event.active.id);
+    const { active } = event;
+    const found = sortedFiles.find((f) => getDocId(f) === String(active.id));
+    setActiveDragFile(found || null);
+  };
+
+  const handleDragEnd = async (event) => {
+    console.log('DRAG END', event.active.id, event.over?.id);
+    const { active, over } = event;
+    setActiveDragFile(null);
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = sortedFiles.findIndex((f) => getDocId(f) === String(active.id));
+    const newIndex = sortedFiles.findIndex((f) => getDocId(f) === String(over.id));
+
+    if (oldIndex !== -1 && newIndex !== -1) {
+      const reordered = arrayMove(sortedFiles, oldIndex, newIndex);
+      await reorderFiles(reordered);
+    }
+  };
+
+  const handleDragCancel = () => {
+    setActiveDragFile(null);
+  };
 
   const filterTabs = [
     { key: 'all', label: 'All Files' },
@@ -108,6 +183,7 @@ export default function Files({ onOpenUpload }) {
               key={tab.key}
               className={`filter-tab ${activeTypeFilter === tab.key ? 'active' : ''}`}
               onClick={() => setActiveTypeFilter(tab.key)}
+              style={{ color: '#ffffff' }}
             >
               {tab.label}
             </button>
@@ -115,7 +191,7 @@ export default function Files({ onOpenUpload }) {
         </div>
 
         {/* View Mode & Sort Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             <ArrowUpDown size={14} />
             <select
@@ -123,6 +199,7 @@ export default function Files({ onOpenUpload }) {
               onChange={(e) => setSortBy(e.target.value)}
               className="sort-select"
             >
+              <option value="manual">Manual Order</option>
               <option value="date-desc">Newest First</option>
               <option value="date-asc">Oldest First</option>
               <option value="name-asc">Name (A-Z)</option>
@@ -130,6 +207,26 @@ export default function Files({ onOpenUpload }) {
               <option value="size-desc">Size (Large to Small)</option>
               <option value="size-asc">Size (Small to Large)</option>
             </select>
+
+            {isManualSort && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '0.75rem',
+                  padding: '3px 8px',
+                  borderRadius: '6px',
+                  background: isDragDisabled ? 'rgba(148, 163, 184, 0.1)' : 'rgba(99, 102, 241, 0.15)',
+                  color: isDragDisabled ? 'var(--text-muted)' : '#a5b4fc',
+                  border: isDragDisabled ? '1px solid transparent' : '1px solid rgba(99, 102, 241, 0.3)'
+                }}
+                title={isDragDisabled ? 'Drag-and-drop reordering is paused while filters or search are active' : 'Drag files by their grip icon to arrange in any order'}
+              >
+                <GripVertical size={12} />
+                <span>{isDragDisabled ? 'Filters Active' : 'Drag to Reorder'}</span>
+              </span>
+            )}
           </div>
 
           <div style={{ display: 'flex', background: 'var(--bg-card)', borderRadius: '8px', padding: '2px', border: '1px solid var(--border-color)' }}>
@@ -156,7 +253,7 @@ export default function Files({ onOpenUpload }) {
       {/* Files Display */}
       {loading ? (
         <div style={{ textAlign: 'center', padding: '4rem', color: 'var(--text-muted)' }}>
-          Loading document repository from Supabase...
+          Loading document repository...
         </div>
       ) : sortedFiles.length === 0 ? (
         <div className="glass-card empty-files-container" style={{ padding: '4.5rem 2rem', textAlign: 'center', borderRadius: '16px' }}>
@@ -170,40 +267,69 @@ export default function Files({ onOpenUpload }) {
             {files.length === 0
               ? 'Upload your first document to get started.'
               : starredOnly
-              ? 'You have not starred any files yet. Click the star icon on any document to save it here.'
-              : 'Try selecting a different filter or upload a new document to your workspace.'}
+                ? 'You have not starred any files yet. Click the star icon on any document to save it here.'
+                : 'Try selecting a different filter or upload a new document to your workspace.'}
           </p>
           <button className="btn btn-primary" onClick={onOpenUpload} id="empty-state-upload-btn" style={{ padding: '0.8rem 1.75rem', fontSize: '0.95rem' }}>
             <Upload size={17} />
             <span>Upload Document</span>
           </button>
         </div>
-      ) : viewMode === 'grid' ? (
-        <div className="file-card-grid">
-          {sortedFiles.map((file) => (
-            <FileCard
-              key={file.fileId}
-              file={file}
-              viewMode="grid"
-              onDelete={handleDelete}
-              onToggleStar={handleToggleStar}
-              onDownload={handleDownload}
-            />
-          ))}
-        </div>
       ) : (
-        <div className="file-list-view">
-          {sortedFiles.map((file) => (
-            <FileCard
-              key={file.fileId}
-              file={file}
-              viewMode="list"
-              onDelete={handleDelete}
-              onToggleStar={handleToggleStar}
-              onDownload={handleDownload}
-            />
-          ))}
-        </div>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        >
+          <SortableContext
+            items={sortedFiles.map(getDocId)}
+            strategy={viewMode === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}
+          >
+            {viewMode === 'grid' ? (
+              <div className="file-card-grid">
+                {sortedFiles.map((file) => (
+                  <SortableFileCard
+                    key={getDocId(file)}
+                    file={file}
+                    viewMode="grid"
+                    isDragDisabled={isDragDisabled}
+                    onDelete={handleDelete}
+                    onToggleStar={handleToggleStar}
+                    onDownload={handleDownload}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="file-list-view">
+                {sortedFiles.map((file) => (
+                  <SortableFileCard
+                    key={getDocId(file)}
+                    file={file}
+                    viewMode="list"
+                    isDragDisabled={isDragDisabled}
+                    onDelete={handleDelete}
+                    onToggleStar={handleToggleStar}
+                    onDownload={handleDownload}
+                  />
+                ))}
+              </div>
+            )}
+          </SortableContext>
+
+          <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.18, 0.67, 0.6, 1.22)' }}>
+            {activeDragFile ? (
+              <div className={`drag-overlay-card ${viewMode === 'list' ? 'drag-overlay-list' : ''}`}>
+                <FileCard
+                  file={activeDragFile}
+                  viewMode={viewMode}
+                  isDragging
+                />
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       )}
     </div>
   );

@@ -7,15 +7,18 @@ import {
   LogOut,
   User,
   Shield,
-  ChevronDown
+  ChevronDown,
+  Bot
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useDocs } from '../context/DocContext';
 import SearchBar from './SearchBar';
 import ThemeToggle from './ThemeToggle';
 
 export default function Navbar({ onToggleSidebar, onOpenUpload, title = 'DocFlow' }) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { isAiChatOpen, toggleAiChat } = useDocs();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const profileMenuRef = useRef(null);
 
@@ -26,10 +29,10 @@ export default function Navbar({ onToggleSidebar, onOpenUpload, title = 'DocFlow
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80'
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setShowProfileMenu(false);
-    logout();
-    navigate('/login');
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   // Close dropdown on outside click
@@ -69,7 +72,34 @@ export default function Navbar({ onToggleSidebar, onOpenUpload, title = 'DocFlow
         {/* Light / Dark Mode Toggle */}
         <ThemeToggle />
 
-        <div className="ai-status-indicator" title="DocFlow AI Pipeline: Textract + Gemini Engine Ready">
+        {/* Small, clean AI Assistant Icon Button */}
+        <button
+          type="button"
+          className={`navbar-ai-assistant-btn ${isAiChatOpen ? 'active' : ''}`}
+          onClick={toggleAiChat}
+          title="AI Assistant"
+          aria-label="AI Assistant"
+          aria-expanded={isAiChatOpen}
+          id="navbar-ai-assistant-btn"
+        >
+          <Bot size={18} />
+          <span className="navbar-ai-dot" />
+        </button>
+
+        <div
+          className="ai-status-indicator"
+          title="DocFlow AI Pipeline: Textract + Gemini Engine Ready"
+          onClick={toggleAiChat}
+          style={{ cursor: 'pointer' }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleAiChat();
+            }
+          }}
+        >
           <span className="ai-dot"></span>
           <Sparkles size={14} />
           <span>AI Engine</span>

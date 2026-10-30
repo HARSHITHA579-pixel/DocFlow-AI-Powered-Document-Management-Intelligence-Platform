@@ -4,15 +4,11 @@ import {
   Layers,
   Lock,
   Mail,
-  ArrowRight,
-  Sparkles,
   ShieldCheck,
   Eye,
   EyeOff,
   ArrowLeft,
   AlertCircle,
-  Zap,
-  CheckCircle2,
   KeyRound
 } from 'lucide-react';
 import { useAuth, DEMO_CREDENTIALS } from '../context/AuthContext';
@@ -23,13 +19,12 @@ export default function Login() {
   const location = useLocation();
   const { login, isAuthenticated, loading } = useAuth();
 
-  // Initialize with demo credentials by default for effortless testing
-  const [email, setEmail] = useState(DEMO_CREDENTIALS.email);
-  const [password, setPassword] = useState(DEMO_CREDENTIALS.password);
+  // Initialize credentials (empty by default until entered or populated via Demo credentials button)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
-  const [isDemoSigningIn, setIsDemoSigningIn] = useState(false);
 
   // If already authenticated, redirect to /dashboard
   useEffect(() => {
@@ -50,30 +45,22 @@ export default function Login() {
     setError('');
 
     try {
-      await login(email, password, rememberMe);
+      await login(email, password);
       const destination = location.state?.from?.pathname && location.state?.from?.pathname !== '/login'
         ? location.state.from.pathname
         : '/dashboard';
       navigate(destination, { replace: true });
     } catch (err) {
-      setError('Invalid email or password. You can use the demo credentials below.');
-    }
-  };
-
-  const handle1ClickDemoLogin = async () => {
-    setError('');
-    setIsDemoSigningIn(true);
-    setEmail(DEMO_CREDENTIALS.email);
-    setPassword(DEMO_CREDENTIALS.password);
-    try {
-      await login(DEMO_CREDENTIALS.email, DEMO_CREDENTIALS.password, rememberMe);
-      const destination = location.state?.from?.pathname && location.state?.from?.pathname !== '/login'
-        ? location.state.from.pathname
-        : '/dashboard';
-      navigate(destination, { replace: true });
-    } catch (err) {
-      setError('Failed to log in with demo credentials');
-      setIsDemoSigningIn(false);
+      const rawMsg = err?.message || '';
+      if (rawMsg.toLowerCase().includes('invalid login credentials')) {
+        setError('Invalid login credentials. Please check your email and password, or create an account.');
+      } else if (rawMsg.toLowerCase().includes('email not confirmed')) {
+        setError('Email not confirmed. Please check your email inbox to confirm your account before signing in.');
+      } else if (rawMsg.toLowerCase().includes('fetch failed') || rawMsg.toLowerCase().includes('failed to fetch')) {
+        setError('Could not connect to Supabase. Please verify your Supabase project URL and network connection.');
+      } else {
+        setError(rawMsg || 'Invalid email or password. Please verify your credentials.');
+      }
     }
   };
 
@@ -116,42 +103,6 @@ export default function Login() {
           </p>
         </div>
 
-        {/* 1-Click Instant Demo Login Banner Button */}
-        <div style={{ marginBottom: '1.25rem' }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handle1ClickDemoLogin}
-            disabled={loading || isDemoSigningIn}
-            id="one-click-demo-login-btn"
-            style={{
-              width: '100%',
-              padding: '0.85rem 1rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              fontSize: '0.95rem',
-              fontWeight: '600',
-              borderRadius: '10px',
-              background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #d946ef 100%)',
-              border: 'none',
-              boxShadow: '0 4px 15px rgba(99, 102, 241, 0.4)',
-              cursor: 'pointer'
-            }}
-          >
-            <Zap size={18} fill="#ffffff" />
-            <span>{isDemoSigningIn ? 'Entering Dashboard...' : '1-Click Demo Login to Dashboard'}</span>
-            <ArrowRight size={17} />
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', margin: '1rem 0', color: 'var(--text-subtle)', fontSize: '0.78rem' }}>
-          <div style={{ flex: 1, height: '1px', background: 'var(--border-color)' }}></div>
-          <span style={{ padding: '0 10px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>or sign in with credentials</span>
-          <div style={{ flex: 1, height: '1px', background: 'var(--border-color)' }}></div>
-        </div>
-
         {error && (
           <div
             className="login-error-alert"
@@ -176,59 +127,31 @@ export default function Login() {
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
           <div className="form-group">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label className="form-label">Email Address</label>
-              <button
-                type="button"
-                onClick={handleFillDemo}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#818cf8',
-                  fontSize: '0.75rem',
-                  cursor: 'pointer',
-                  padding: 0,
-                  textDecoration: 'underline'
-                }}
-              >
-                Auto-fill demo
-              </button>
-            </div>
+            <label className="form-label" htmlFor="login-email-input">Username or Email</label>
             <div className="search-input-wrapper">
               <Mail size={16} className="search-icon" />
               <input
-                type="email"
+                type="text"
                 id="login-email-input"
                 className="search-input"
-                placeholder="demo@docflow.com"
+                placeholder="Username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
+                autoComplete="username"
                 required
               />
             </div>
           </div>
 
           <div className="form-group">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label className="form-label">Password</label>
-              <span
-                style={{ fontSize: '0.75rem', color: '#818cf8', cursor: 'pointer', opacity: 0.85 }}
-                onClick={() => {
-                  setPassword(DEMO_CREDENTIALS.password);
-                  setError('');
-                }}
-              >
-                Use DocFlow123
-              </span>
-            </div>
+            <label className="form-label" htmlFor="login-password-input">Password</label>
             <div className="search-input-wrapper" style={{ position: 'relative' }}>
               <Lock size={16} className="search-icon" />
               <input
                 type={showPassword ? 'text' : 'password'}
                 id="login-password-input"
                 className="search-input"
-                placeholder="••••••••"
+                placeholder="Password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
@@ -270,71 +193,74 @@ export default function Login() {
               <span>Remember me</span>
             </label>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#34d399', fontSize: '0.78rem' }}>
-              <CheckCircle2 size={13} />
-              <span>Demo Ready</span>
-            </div>
+            <button
+              type="button"
+              onClick={handleFillDemo}
+              id="login-demo-credentials-btn"
+              className="btn btn-secondary btn-sm"
+              style={{
+                fontSize: '0.76rem',
+                padding: '0.28rem 0.65rem',
+                borderRadius: '6px',
+                fontWeight: '500',
+                color: 'var(--text-muted)'
+              }}
+            >
+              Demo credentials
+            </button>
           </div>
 
           <button
             type="submit"
-            className="btn btn-secondary"
+            className="btn btn-primary"
             id="login-submit-btn"
-            style={{ width: '100%', padding: '0.85rem', marginTop: '0.3rem', fontSize: '0.95rem', fontWeight: '600' }}
-            disabled={loading || isDemoSigningIn}
+            style={{ width: '100%', padding: '0.85rem', marginTop: '0.4rem', fontSize: '0.95rem', fontWeight: '600' }}
+            disabled={loading}
           >
             <KeyRound size={16} />
             <span>{loading ? 'Authenticating...' : 'Sign In with Credentials'}</span>
           </button>
         </form>
 
-        {/* Demo Credentials Box */}
-        <div className="login-demo-hint" style={{ marginTop: '1.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: '600', color: 'var(--text-main)' }}>
-              <Sparkles size={14} color="#a5b4fc" />
-              <span>Demo Credentials</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleFillDemo}
-              id="fill-demo-credentials-btn"
-              style={{
-                background: 'rgba(99, 102, 241, 0.15)',
-                border: '1px solid rgba(99, 102, 241, 0.3)',
-                color: '#a5b4fc',
-                fontSize: '0.72rem',
-                padding: '2px 7px',
-                borderRadius: '5px',
-                cursor: 'pointer',
-                fontWeight: '500'
-              }}
-            >
-              Fill Credentials
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            <div>Email: <strong style={{ color: 'var(--text-main)', userSelect: 'all' }}>demo@docflow.com</strong></div>
-            <div>Password: <strong style={{ color: 'var(--text-main)', userSelect: 'all' }}>DocFlow123</strong></div>
-          </div>
-        </div>
-
+        {/* Link to Sign Up */}
         <div
           style={{
-            marginTop: '1.25rem',
-            paddingTop: '1rem',
+            marginTop: '1.5rem',
+            paddingTop: '1.15rem',
             borderTop: '1px solid var(--border-color)',
+            textAlign: 'center',
+            fontSize: '0.86rem',
+            color: 'var(--text-muted)'
+          }}
+        >
+          <span>Don't have an account? </span>
+          <Link
+            to="/signup"
+            id="login-switch-to-signup"
+            style={{
+              color: 'var(--accent-primary)',
+              fontWeight: '600',
+              textDecoration: 'none'
+            }}
+          >
+            Sign up
+          </Link>
+        </div>
+
+        {/* Security / Privacy Message Footer */}
+        <div
+          style={{
+            marginTop: '0.75rem',
             display: 'flex',
-            flexDirection: 'column',
-            gap: '0.4rem',
-            fontSize: '0.75rem',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.45rem',
+            fontSize: '0.76rem',
             color: 'var(--text-subtle)'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <ShieldCheck size={14} color="#34d399" />
-            <span>Encrypted cloud workspace session with Supabase & Gemini AI</span>
-          </div>
+          <ShieldCheck size={14} color="#34d399" />
+          <span>Encrypted & securely stored</span>
         </div>
       </div>
     </div>

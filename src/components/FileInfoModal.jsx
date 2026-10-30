@@ -21,7 +21,7 @@ export default function FileInfoModal({ file, isOpen, onClose }) {
 
   if (!isOpen || !file) return null;
 
-  const storageLocation = file.publicUrl || `supabase://documents/${file.filePath || file.fileName}`;
+  const storageLocation = file.publicUrl || `docflow://storage/${file.filePath || file.fileName}`;
 
   const handleCopyLocation = () => {
     navigator.clipboard.writeText(storageLocation);
@@ -79,7 +79,7 @@ export default function FileInfoModal({ file, isOpen, onClose }) {
           {/* Details Properties Grid */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '0.85rem', marginTop: '12px' }}>
             <div>
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Supabase Storage Location</div>
+              <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Cloud Storage Location</div>
               <div
                 style={{
                   display: 'flex',
@@ -144,7 +144,7 @@ export default function FileInfoModal({ file, isOpen, onClose }) {
                 <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Storage Status</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#10b981', fontWeight: '600', fontSize: '0.8rem' }}>
                   <HardDrive size={13} />
-                  <span>Supabase Active</span>
+                  <span>Cloud Storage Active</span>
                 </div>
               </div>
             </div>

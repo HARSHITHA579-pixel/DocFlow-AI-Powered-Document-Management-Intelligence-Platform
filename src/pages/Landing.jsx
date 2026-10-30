@@ -52,8 +52,8 @@ export default function Landing() {
                 <Link to="/login" className="btn btn-ghost btn-sm" id="landing-signin-nav-btn">
                   <span>Sign In</span>
                 </Link>
-                <Link to="/login" className="btn btn-primary btn-sm" id="landing-getstarted-nav-btn">
-                  <span>Get Started</span>
+                <Link to="/signup" className="btn btn-primary btn-sm" id="landing-getstarted-nav-btn">
+                  <span>Sign Up</span>
                   <ArrowRight size={14} />
                 </Link>
               </>
@@ -83,7 +83,7 @@ export default function Landing() {
           <div className="landing-cta-group">
             <button
               className="btn btn-primary landing-primary-btn"
-              onClick={() => navigate(isAuthenticated ? '/dashboard' : '/login')}
+              onClick={() => navigate(isAuthenticated ? '/dashboard' : '/signup')}
               id="landing-hero-get-started"
             >
               <span>Get Started Free</span>
@@ -300,7 +300,7 @@ export default function Landing() {
               <button
                 className="btn btn-primary"
                 style={{ padding: '0.85rem 2rem', fontSize: '1rem' }}
-                onClick={() => navigate('/login')}
+                onClick={() => navigate(isAuthenticated ? '/dashboard' : '/signup')}
               >
                 <span>Get Started Now</span>
                 <ArrowRight size={17} />

@@ -39,6 +39,7 @@ export default function FileContextMenu({
   onMove,
   onFileInfo,
   onMoveToTrash,
+  onDelete,
   onHideSuggestion
 }) {
   const [activeSubmenu, setActiveSubmenu] = useState(null);
@@ -409,17 +410,22 @@ export default function FileContextMenu({
 
       <div className="gdrive-menu-divider" />
 
-      {/* 10. Move to Trash */}
+      {/* 10. Delete Document */}
       <button
         type="button"
         className="gdrive-menu-btn delete-btn"
         onClick={() => {
-          onMoveToTrash(file);
+          if (onDelete) {
+            onDelete(file);
+          } else if (onMoveToTrash) {
+            onMoveToTrash(file);
+          }
           onClose();
         }}
+        title="Delete document"
       >
         <Trash2 size={16} className="menu-icon" color="#f87171" />
-        <span style={{ color: '#f87171' }}>Move to trash</span>
+        <span style={{ color: '#f87171' }}>Delete</span>
         <span className="shortcut-label">⌫</span>
       </button>
 

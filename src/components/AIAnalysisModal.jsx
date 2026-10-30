@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Sparkles,
@@ -8,59 +8,96 @@ import {
   Cpu,
   FileText,
   Lightbulb,
-  MessageSquare
+  MessageSquare,
+  AlertTriangle,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
+import { docService } from '../services/api';
 
 export default function AIAnalysisModal({ file, isOpen, onClose }) {
   const [question, setQuestion] = useState('');
-  const [messages, setMessages] = useState([
-    {
-      sender: 'ai',
-      text: `Hello! I have analyzed "${file?.fileName}". I can help you summarize findings, extract tabular data, or answer specific questions about this document.`
-    }
-  ]);
+  const [messages, setMessages] = useState([]);
   const [isTyping, setIsTyping] = useState(false);
+  const [summary, setSummary] = useState(file?.summary || '');
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
+
+  const fileDocId = file?.id || file?.fileId;
+
+  // On modal open, generate or display summary
+  useEffect(() => {
+    if (isOpen && file) {
+      setMessages([
+        {
+          sender: 'ai',
+          text: `Hello! I am DocFlow AI (Gemini). I can answer questions about "${file.fileName}" based strictly on its contents.`
+        }
+      ]);
+      setSummaryError('');
+
+      if (file.summary) {
+        setSummary(file.summary);
+      } else {
+        loadSummary();
+      }
+    }
+  }, [isOpen, fileDocId]);
+
+  const loadSummary = async () => {
+    if (!fileDocId) return;
+    setIsSummarizing(true);
+    setSummaryError('');
+    try {
+      const res = await docService.summarizeDocument(fileDocId);
+      if (res?.summary) {
+        setSummary(res.summary);
+      }
+    } catch (err) {
+      console.error('Summary error:', err);
+      setSummaryError(err.message || 'Failed to generate summary.');
+    } finally {
+      setIsSummarizing(false);
+    }
+  };
 
   if (!isOpen || !file) return null;
 
-  const handleAsk = (userQuery) => {
+  const handleAsk = async (userQuery) => {
     const q = userQuery || question;
-    if (!q.trim()) return;
+    if (!q.trim() || isTyping) return;
 
-    setMessages((prev) => [...prev, { sender: 'user', text: q.trim() }]);
+    const trimmedQ = q.trim();
+    setMessages((prev) => [...prev, { sender: 'user', text: trimmedQ }]);
     setQuestion('');
     setIsTyping(true);
 
-    setTimeout(() => {
-      let answer = `According to "${file.fileName}", `;
-      const queryLower = q.toLowerCase();
-
-      if (queryLower.includes('risk') || queryLower.includes('challenge')) {
-        answer += 'key compliance and security safeguards require quarterly audits and strict access control across all cloud storage buckets.';
-      } else if (queryLower.includes('cost') || queryLower.includes('price') || queryLower.includes('budget') || queryLower.includes('revenue')) {
-        answer += 'the financial projections indicate strong operating margins of 18.5% with positive operating cash flow.';
-      } else if (queryLower.includes('architecture') || queryLower.includes('aws') || queryLower.includes('s3')) {
-        answer += 'the infrastructure leverages AWS S3 for object storage, serverless Lambda execution, and DynamoDB for low-latency metadata indexing.';
-      } else {
-        answer += file.keyPoints && file.keyPoints[0]
-          ? `${file.keyPoints[0]}. Textract OCR extraction confirms all structured fields are validated.`
-          : 'the document contents have been fully parsed and indexed for contextual semantic reasoning.';
-      }
-
+    try {
+      const res = await docService.askDocumentQuestion(fileDocId, trimmedQ);
+      const answer = res?.answer || 'No answer generated.';
       setMessages((prev) => [...prev, { sender: 'ai', text: answer }]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          sender: 'ai',
+          text: `Error: ${err.message || 'Unable to process your question at this time.'}`
+        }
+      ]);
+    } finally {
       setIsTyping(false);
-    }, 500);
+    }
   };
 
   const samplePrompts = [
-    'Key findings summary',
-    'Main metrics & numbers',
-    'Action items & next steps'
+    'What are the key findings?',
+    'What are the main numbers and metrics?',
+    'What are the action items or next steps?'
   ];
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-container" style={{ maxWidth: '620px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-container" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div
@@ -78,9 +115,9 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
               <Sparkles size={18} />
             </div>
             <div>
-              <div style={{ fontSize: '1.05rem', fontWeight: '700' }}>Ask Gemini / AI Insights</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: '700' }}>DocFlow AI Insights (Gemini)</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', fontWeight: '400' }}>
-                Analyzing {file.fileName}
+                {file.fileName}
               </div>
             </div>
           </div>
@@ -89,7 +126,7 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
           </button>
         </div>
 
-        <div className="modal-body" style={{ maxHeight: '68vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div className="modal-body" style={{ maxHeight: '70vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Executive Summary Card */}
           <div
             style={{
@@ -104,20 +141,42 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
                 <Lightbulb size={16} />
                 <span>Executive Summary</span>
               </div>
-              <span className="badge badge-ai">Gemini Ready</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {isSummarizing ? (
+                  <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.2)', color: '#a5b4fc', fontSize: '0.7rem' }}>
+                    <Loader2 size={12} className="spin" style={{ marginRight: '4px' }} />
+                    Analyzing PDF...
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={loadSummary}
+                    title="Regenerate Summary"
+                    style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#c084fc', padding: '2px', display: 'flex', alignItems: 'center' }}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                )}
+                <span className="badge badge-ai">Gemini 1.5</span>
+              </div>
             </div>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-main)', lineHeight: '1.5' }}>
-              {file.summary || 'Document extracted and indexed in storage repository.'}
-            </p>
 
-            {file.keyPoints && file.keyPoints.length > 0 && (
-              <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                {file.keyPoints.map((pt, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    <CheckCircle2 size={14} color="#10b981" style={{ flexShrink: 0, marginTop: '2px' }} />
-                    <span>{pt}</span>
-                  </div>
-                ))}
+            {isSummarizing ? (
+              <div style={{ padding: '1.25rem 0', textAlign: 'center', color: '#a5b4fc', fontSize: '0.85rem' }}>
+                <Loader2 size={20} className="spin" style={{ margin: '0 auto 8px auto', display: 'block' }} />
+                <span>Extracting document text and synthesizing executive overview...</span>
+              </div>
+            ) : summaryError ? (
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', color: '#f87171', fontSize: '0.82rem', background: 'rgba(239, 68, 68, 0.1)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div>
+                  <div style={{ fontWeight: '600' }}>Analysis Notice</div>
+                  <div style={{ marginTop: '2px', lineHeight: '1.4' }}>{summaryError}</div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.84rem', color: 'var(--text-main)', lineHeight: '1.55', whiteSpace: 'pre-line' }}>
+                {summary || 'No summary available yet. Click regenerate to synthesize one with Gemini.'}
               </div>
             )}
           </div>
@@ -128,9 +187,10 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
               <button
                 key={idx}
                 type="button"
-                className="filter-pill"
-                style={{ fontSize: '0.75rem', padding: '3px 10px' }}
+                className="filter-tab"
+                style={{ fontSize: '0.75rem', padding: '4px 10px', color: '#ffffff' }}
                 onClick={() => handleAsk(p)}
+                disabled={isTyping}
               >
                 ✦ {p}
               </button>
@@ -147,7 +207,8 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
               display: 'flex',
               flexDirection: 'column',
               gap: '10px',
-              maxHeight: '220px',
+              maxHeight: '240px',
+              minHeight: '120px',
               overflowY: 'auto'
             }}
           >
@@ -163,15 +224,17 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
                   fontSize: '0.82rem',
                   maxWidth: '85%',
                   lineHeight: '1.45',
-                  border: m.sender === 'user' ? 'none' : '1px solid var(--border-color)'
+                  border: m.sender === 'user' ? 'none' : '1px solid var(--border-color)',
+                  whiteSpace: 'pre-wrap'
                 }}
               >
                 {m.text}
               </div>
             ))}
             {isTyping && (
-              <div style={{ fontSize: '0.78rem', color: '#a5b4fc', fontStyle: 'italic' }}>
-                Gemini is synthesizing insights...
+              <div style={{ fontSize: '0.78rem', color: '#a5b4fc', display: 'flex', alignItems: 'center', gap: '6px', fontStyle: 'italic' }}>
+                <Loader2 size={13} className="spin" />
+                <span>Gemini is reading document context...</span>
               </div>
             )}
           </div>
@@ -191,8 +254,14 @@ export default function AIAnalysisModal({ file, isOpen, onClose }) {
               placeholder={`Ask Gemini about ${file.fileName}...`}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
+              disabled={isTyping}
             />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={isTyping || !question.trim()}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={isTyping || !question.trim()}
+              title="Send question to Gemini"
+            >
               <Send size={15} />
             </button>
           </form>

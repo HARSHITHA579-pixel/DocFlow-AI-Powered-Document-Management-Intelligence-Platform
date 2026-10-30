@@ -7,104 +7,202 @@ import {
   Star,
   Sparkles,
   FileText,
-  HardDrive,
   Calendar,
   User,
-  CheckCircle2,
-  Layers,
-  Send,
-  Copy,
-  Check,
-  Cpu,
-  Bot
+  Bot,
+  ExternalLink,
+  Loader2,
+  AlertTriangle,
+  Info,
+  Maximize2
 } from 'lucide-react';
 import { docService } from '../services/api';
+import { useDocs } from '../context/DocContext';
+import { supabase } from '../lib/supabaseClient';
+import ConfirmationModal from '../components/ConfirmationModal';
+import AIChatPanel from '../components/AIChatPanel';
 
 export default function FileDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
+  const {
+    deleteFile,
+    isAiChatOpen,
+    openAiChat,
+    toggleAiChat,
+    activeSummaries,
+    setDocSummary,
+    dismissedPrompts,
+    dismissPromptForDoc,
+    appendChatMessage,
+    showToast
+  } = useDocs();
+
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [chatQuestion, setChatQuestion] = useState('');
-  const [chatMessages, setChatMessages] = useState([
-    {
-      sender: 'ai',
-      text: 'Hello! I am DocFlow AI (Gemini). Ask me any question about this document, its findings, or data points.'
-    }
-  ]);
-  const [isAsking, setIsAsking] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [urlLoading, setUrlLoading] = useState(true);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSummarizingDoc, setIsSummarizingDoc] = useState(false);
 
+  const docId = file?.id || file?.fileId || file?.filePath || id;
+  const isPdf = file?.type === 'pdf' || (file?.fileName && file.fileName.toLowerCase().endsWith('.pdf'));
+  const isImage = file?.type === 'image' || (file?.fileName && /\.(png|jpe?g|webp|gif|svg)$/i.test(file.fileName));
+
+  // 1. Fetch file record and establish signed preview URL
   useEffect(() => {
-    const fetchFile = async () => {
+    let isMounted = true;
+
+    const fetchFileAndPreview = async () => {
       setLoading(true);
+      setUrlLoading(true);
+
       try {
-        const res = await docService.getFileById(id);
-        setFile(res.data);
+        const decodedId = decodeURIComponent(id);
+        const res = await docService.getFileById(decodedId);
+        const doc = res.data;
+
+        if (!isMounted) return;
+        setFile(doc);
+
+        // Open AI chat panel automatically on desktop when opening document
+        if (window.innerWidth >= 1024) {
+          openAiChat(doc);
+        }
+
+        // Generate fresh secure signed URL for private bucket preview
+        let preview = doc.signedUrl || doc.publicUrl || '';
+        const storagePath = doc.storage_path || doc.filePath;
+
+        if (supabase && storagePath) {
+          try {
+            const { data: signedData } = await supabase.storage
+              .from('documents')
+              .createSignedUrl(storagePath, 3600);
+            if (signedData?.signedUrl) {
+              preview = signedData.signedUrl;
+            }
+          } catch (signErr) {
+            console.warn('Could not generate signed URL:', signErr);
+          }
+        }
+
+        if (isMounted) {
+          setPdfUrl(preview);
+          setUrlLoading(false);
+        }
       } catch (err) {
-        console.error('File not found:', err);
+        console.error('File load error in FileDetails:', err);
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
     };
-    fetchFile();
-  }, [id]);
 
-  const handleDelete = async () => {
-    if (window.confirm(`Delete ${file.fileName} permanently from S3 & DynamoDB?`)) {
-      await docService.deleteFile(file.fileId);
-      navigate('/files');
-    }
-  };
+    fetchFileAndPreview();
 
+    return () => {
+      isMounted = false;
+    };
+  }, [id, openAiChat]);
+
+  // 2. Star Toggle
   const handleToggleStar = async () => {
-    const updated = await docService.toggleStar(file.fileId);
-    setFile({ ...file, starred: updated.data.starred });
-  };
-
-  const handleDownload = async () => {
-    alert(`Generating secure S3 Presigned URL for ${file.fileName}...`);
-  };
-
-  const handleCopyS3Key = () => {
-    if (file?.s3Key) {
-      navigator.clipboard.writeText(`s3://${file.s3Key}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    if (!file) return;
+    try {
+      const updated = await docService.toggleStar(file.fileId);
+      setFile((prev) => ({ ...prev, starred: updated.data.starred }));
+      showToast(updated.data.starred ? 'Starred document' : 'Unstarred document', 'info');
+    } catch (err) {
+      console.error('Failed to star:', err);
     }
   };
 
-  const handleSendChat = (e) => {
-    e.preventDefault();
-    if (!chatQuestion.trim()) return;
+  // 3. Real Local File Download
+  const handleDownload = async () => {
+    if (!file) return;
+    showToast(`Downloading ${file.fileName}...`, 'info');
+    const ok = await docService.downloadFileLocally(file);
+    if (!ok) {
+      showToast('Download failed. Please try again.', 'error');
+    }
+  };
 
-    const userQ = chatQuestion.trim();
-    setChatMessages((prev) => [...prev, { sender: 'user', text: userQ }]);
-    setChatQuestion('');
-    setIsAsking(true);
+  // 4. Delete File
+  const handleConfirmDelete = async () => {
+    if (isDeleting || !file) return;
+    setIsDeleting(true);
+    try {
+      await deleteFile(file);
+      setDeleteModalOpen(false);
+      showToast('Document deleted successfully', 'success');
+      navigate('/files');
+    } catch (err) {
+      console.error('Delete error in FileDetails:', err);
+      showToast('Failed to delete document', 'error');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
-    setTimeout(() => {
-      let aiAnswer = `Based on "${file.fileName}", ${file.keyPoints && file.keyPoints[0]
-          ? file.keyPoints[0]
-          : 'the document outlines core cloud architecture guidelines and metadata specifications.'
-        }`;
+  // 5. Automatic Summarize / Describe Prompt Actions
+  const showSummarizePrompt =
+    file &&
+    (isPdf || isImage) &&
+    !activeSummaries[docId] &&
+    !dismissedPrompts[docId];
 
-      if (userQ.toLowerCase().includes('revenue') || userQ.toLowerCase().includes('finance')) {
-        aiAnswer = 'According to the financial metrics, the ARR grew by 24% YoY with gross margins strengthening to 74.2%.';
-      } else if (userQ.toLowerCase().includes('aws') || userQ.toLowerCase().includes('s3')) {
-        aiAnswer = 'The AWS cloud infrastructure uses S3 Standard storage with serverless Lambda triggers and DynamoDB single-table indexing.';
-      }
+  const handleTriggerSummarize = async () => {
+    if (!docId || isSummarizingDoc) return;
 
-      setChatMessages((prev) => [...prev, { sender: 'ai', text: aiAnswer }]);
-      setIsAsking(false);
-    }, 600);
+    openAiChat(file);
+    setIsSummarizingDoc(true);
+
+    const promptMessage = isImage
+      ? 'Please analyze and describe this image.'
+      : 'Please provide a structured summary of this document.';
+
+    appendChatMessage(docId, {
+      sender: 'user',
+      text: promptMessage
+    });
+
+    try {
+      const res = await docService.summarizeDocument(docId);
+      const summaryText = res?.summary || (isImage ? 'No image description could be generated.' : 'No summary could be generated.');
+
+      setDocSummary(docId, summaryText);
+
+      appendChatMessage(docId, {
+        sender: 'ai',
+        text: summaryText,
+        isSummary: true
+      });
+      showToast(isImage ? 'Image analyzed successfully' : 'AI summary generated successfully', 'success');
+    } catch (err) {
+      console.error('Auto-summarization failed:', err);
+      appendChatMessage(docId, {
+        sender: 'ai',
+        text: err.message || (isImage ? 'Unable to analyze image at this time.' : 'Unable to generate summary at this time.'),
+        isError: true,
+        canRetry: true,
+        actionType: 'summarize'
+      });
+      showToast(err.message || 'Analysis failed', 'error');
+    } finally {
+      setIsSummarizingDoc(false);
+    }
   };
 
   if (loading) {
     return (
-      <div className="page-wrapper fade-in" style={{ textAlign: 'center', padding: '5rem' }}>
-        <p style={{ color: 'var(--text-muted)' }}>Loading document details...</p>
+      <div className="page-wrapper fade-in" style={{ textAlign: 'center', padding: '6rem 2rem' }}>
+        <Loader2 size={36} className="spin-slow" style={{ color: '#818cf8', margin: '0 auto 1.5rem auto' }} />
+        <h3 style={{ fontSize: '1.2rem', marginBottom: '0.5rem' }}>Opening Document...</h3>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+          Retrieving metadata and establishing private storage session.
+        </p>
       </div>
     );
   }
@@ -112,10 +210,11 @@ export default function FileDetails() {
   if (!file) {
     return (
       <div className="page-wrapper fade-in">
-        <div className="glass-card" style={{ padding: '3rem', textAlign: 'center' }}>
-          <h2>Document not found</h2>
-          <p style={{ color: 'var(--text-muted)', margin: '1rem 0' }}>
-            The requested document could not be located in S3 or DynamoDB metadata.
+        <div className="glass-card" style={{ padding: '3.5rem 2rem', textAlign: 'center', maxWidth: '520px', margin: '3rem auto' }}>
+          <AlertTriangle size={48} color="#f87171" style={{ marginBottom: '1rem', opacity: 0.8 }} />
+          <h2 style={{ fontSize: '1.35rem', marginBottom: '0.5rem' }}>Document Not Found</h2>
+          <p style={{ color: 'var(--text-muted)', margin: '0.75rem 0 1.75rem 0', lineHeight: '1.5' }}>
+            The requested document could not be located in your cloud storage. It may have been moved or removed.
           </p>
           <Link to="/files" className="btn btn-primary">
             Back to My Files
@@ -126,234 +225,243 @@ export default function FileDetails() {
   }
 
   return (
-    <div className="page-wrapper fade-in">
-      {/* Top Bar Navigation */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.75rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <button
-          className="btn btn-secondary btn-sm"
-          onClick={() => navigate(-1)}
-          style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-        >
-          <ArrowLeft size={16} />
-          <span>Back</span>
-        </button>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+    <div className="page-wrapper fade-in file-details-page">
+      {/* Top Bar Navigation & Actions */}
+      <div className="viewer-top-bar">
+        <div className="viewer-top-left">
           <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              if (window.history.state && window.history.state.idx > 0) {
+                navigate(-1);
+              } else {
+                navigate('/files');
+              }
+            }}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+            title="Go back"
+          >
+            <ArrowLeft size={15} />
+            <span>Back</span>
+          </button>
+
+          <div className="viewer-file-title-wrap">
+            <h1 className="viewer-file-title" title={file.fileName}>
+              {file.fileName}
+            </h1>
+            <div className="viewer-file-meta-row">
+              <span className={`badge badge-${file.type}`}>{file.type.toUpperCase()}</span>
+              {file.sizeFormatted && <span className="viewer-meta-text">{file.sizeFormatted}</span>}
+              {file.category && file.category !== 'General' && (
+                <span className="viewer-meta-text category-tag">{file.category}</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="viewer-top-right">
+          {/* AI Assistant Toggle Button */}
+          <button
+            type="button"
+            className={`btn btn-sm ${isAiChatOpen ? 'btn-primary' : 'btn-secondary'} viewer-ai-toggle-btn`}
+            onClick={toggleAiChat}
+            title={isAiChatOpen ? 'Close DocFlow AI panel' : 'Open DocFlow AI Assistant'}
+            aria-label="Toggle DocFlow AI Assistant"
+            id="viewer-ai-toggle-btn"
+          >
+            <Bot size={16} />
+            <span>DocFlow AI</span>
+            <span className="ai-dot-pulse"></span>
+          </button>
+
+          <button
+            type="button"
             className={`btn-icon ${file.starred ? 'starred' : ''}`}
             onClick={handleToggleStar}
             title={file.starred ? 'Unstar' : 'Star'}
+            aria-label={file.starred ? 'Unstar file' : 'Star file'}
           >
-            <Star size={17} fill={file.starred ? '#f59e0b' : 'none'} color={file.starred ? '#f59e0b' : 'var(--text-muted)'} />
+            <Star
+              size={17}
+              fill={file.starred ? '#f59e0b' : 'none'}
+              color={file.starred ? '#f59e0b' : 'var(--text-muted)'}
+            />
           </button>
 
-          <button className="btn btn-primary btn-sm" onClick={handleDownload}>
-            <Download size={16} />
-            <span>Download</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleDownload}
+            title="Download document to device"
+          >
+            <Download size={15} />
+            <span className="desktop-only-text">Download</span>
           </button>
 
-          <button className="btn btn-danger btn-sm" onClick={handleDelete}>
-            <Trash2 size={16} />
-            <span>Delete</span>
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            onClick={() => setDeleteModalOpen(true)}
+            title="Delete document"
+          >
+            <Trash2 size={15} />
           </button>
         </div>
       </div>
 
-      {/* Main Details Grid */}
-      <div className="file-details-container">
-        {/* Left Column: AI Summary & Document Preview */}
-        <div className="details-main-panel">
-          {/* AI Summary Card */}
-          <div className="ai-summary-card">
-            <div className="ai-summary-header">
-              <div className="ai-summary-title">
-                <Sparkles size={20} />
-                <span>DocFlow AI Summary (Gemini + Textract)</span>
-              </div>
-              <span className="badge badge-ai">Pipeline: Active</span>
-            </div>
-
-            <p style={{ fontSize: '0.95rem', color: 'var(--text-main)', lineHeight: '1.6' }}>
-              {file.summary || 'Summary is being processed by Amazon Textract and Gemini AI.'}
-            </p>
-
-            {file.keyPoints && file.keyPoints.length > 0 && (
-              <div className="ai-key-points">
-                <div style={{ fontSize: '0.82rem', fontWeight: '700', color: '#c084fc', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Key Findings & Takeaways
+      {/* Main Split Layout: Document Viewer + Right-Side AI Chat Card */}
+      <div className={`viewer-split-container ${isAiChatOpen ? 'with-ai-open' : 'with-ai-closed'}`}>
+        {/* Left / Center Column: Document Viewer Canvas */}
+        <div className="viewer-canvas-column">
+          {/* Automatic Summarization Prompt Banner */}
+          {showSummarizePrompt && (
+            <div className="ai-summarize-prompt-banner fade-in" id="summarize-prompt-banner">
+              <div className="prompt-banner-left">
+                <div className="prompt-banner-icon">
+                  <Sparkles size={18} color="#818cf8" />
                 </div>
-                {file.keyPoints.map((point, index) => (
-                  <div key={index} className="ai-key-point-item">
-                    <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0, marginTop: '2px' }} />
-                    <span>{point}</span>
+                <div>
+                  <div className="prompt-banner-title">
+                    {isImage
+                      ? 'Would you like me to describe this image?'
+                      : 'Would you like me to summarize this document?'}
                   </div>
-                ))}
+                  <div className="prompt-banner-subtitle">
+                    {isImage
+                      ? `DocFlow AI can analyze "${file.fileName}" with Gemini to extract visual details, text, and objects.`
+                      : `DocFlow AI can analyze "${file.fileName}" with Gemini to extract key takeaways.`}
+                  </div>
+                </div>
+              </div>
+              <div className="prompt-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm prompt-btn-summarize"
+                  onClick={handleTriggerSummarize}
+                  disabled={isSummarizingDoc}
+                >
+                  {isSummarizingDoc ? (
+                    <>
+                      <Loader2 size={14} className="spin-slow" />
+                      <span>{isImage ? 'Analyzing image...' : 'Reading document...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={14} />
+                      <span>{isImage ? 'Describe Image' : 'Summarize'}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm prompt-btn-dismiss"
+                  onClick={() => dismissPromptForDoc(docId)}
+                  disabled={isSummarizingDoc}
+                >
+                  Not now
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Actual Document Content Display */}
+          <div className="viewer-frame-card">
+            {isPdf ? (
+              urlLoading ? (
+                <div className="viewer-loading-box">
+                  <Loader2 size={32} className="spin-slow" style={{ color: '#818cf8' }} />
+                  <span>Loading PDF content...</span>
+                </div>
+              ) : pdfUrl ? (
+                <div className="pdf-iframe-container">
+                  <iframe
+                    src={`${pdfUrl}#toolbar=1&navpanes=0`}
+                    title={file.fileName}
+                    className="pdf-viewer-iframe"
+                    id="docflow-pdf-viewer"
+                  />
+                </div>
+              ) : (
+                <div className="viewer-fallback-card">
+                  <FileText size={48} color="#818cf8" style={{ marginBottom: '1rem', opacity: 0.8 }} />
+                  <h3>Preview Unavailable</h3>
+                  <p style={{ color: 'var(--text-muted)', margin: '0.75rem 0 1.5rem 0' }}>
+                    Unable to generate a preview stream for this document. You can download it directly.
+                  </p>
+                  <button type="button" className="btn btn-primary" onClick={handleDownload}>
+                    <Download size={16} />
+                    <span>Download PDF</span>
+                  </button>
+                </div>
+              )
+            ) : isImage ? (
+              <div className="image-viewer-container">
+                <img
+                  src={pdfUrl}
+                  alt={file.fileName}
+                  className="doc-image-preview"
+                />
+              </div>
+            ) : (
+              /* Non-previewable Format Fallback */
+              <div className="viewer-fallback-card">
+                <div className="fallback-icon-wrap">
+                  <FileText size={52} color="#6366f1" />
+                </div>
+                <h3 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>
+                  Preview Not Supported for {file.type.toUpperCase()}
+                </h3>
+                <p style={{ color: 'var(--text-muted)', maxWidth: '440px', margin: '0 auto 1.5rem auto', lineHeight: '1.5', fontSize: '0.9rem' }}>
+                  This file format cannot be displayed natively inside the browser viewer. You can securely download and open it in your desktop application.
+                </p>
+                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn btn-primary" onClick={handleDownload}>
+                    <Download size={16} />
+                    <span>Download {file.fileName}</span>
+                  </button>
+                  {pdfUrl && (
+                    <a
+                      href={pdfUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary"
+                    >
+                      <ExternalLink size={15} />
+                      <span>Open Externally</span>
+                    </a>
+                  )}
+                </div>
               </div>
             )}
           </div>
-
-          {/* Interactive Chat with Document Teaser */}
-          <div className="chat-teaser-box">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
-              <Bot size={20} color="#818cf8" />
-              <h3 style={{ fontSize: '1rem' }}>Ask Document / Chat with PDF</h3>
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.75rem',
-                maxHeight: '220px',
-                overflowY: 'auto',
-                marginBottom: '1rem',
-                paddingRight: '0.5rem'
-              }}
-            >
-              {chatMessages.map((msg, i) => (
-                <div
-                  key={i}
-                  style={{
-                    alignSelf: msg.sender === 'user' ? 'flex-end' : 'flex-start',
-                    background: msg.sender === 'user' ? 'var(--primary)' : 'var(--bg-secondary)',
-                    color: msg.sender === 'user' ? '#ffffff' : 'var(--text-main)',
-                    padding: '0.6rem 0.9rem',
-                    borderRadius: '12px',
-                    fontSize: '0.85rem',
-                    maxWidth: '85%',
-                    border: msg.sender === 'user' ? 'none' : '1px solid var(--border-color)'
-                  }}
-                >
-                  {msg.text}
-                </div>
-              ))}
-              {isAsking && (
-                <div style={{ fontSize: '0.8rem', color: '#a5b4fc', fontStyle: 'italic' }}>
-                  Gemini is analyzing document text...
-                </div>
-              )}
-            </div>
-
-            <form onSubmit={handleSendChat} className="chat-input-row">
-              <input
-                type="text"
-                className="form-input"
-                style={{ flex: 1 }}
-                placeholder={`Ask about ${file.fileName}...`}
-                value={chatQuestion}
-                onChange={(e) => setChatQuestion(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary btn-sm" disabled={isAsking}>
-                <Send size={15} />
-              </button>
-            </form>
-          </div>
-
-          {/* OCR Extracted Text Preview */}
-          <div className="preview-pane">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <FileText size={18} color="#818cf8" />
-                <h3 style={{ fontSize: '0.95rem' }}>Extracted Text Stream (Textract OCR)</h3>
-              </div>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>UTF-8 Encoded</span>
-            </div>
-
-            <div className="preview-text-box">
-              {file.extractedTextPreview || 'Raw document stream ready for parsing.'}
-            </div>
-          </div>
         </div>
 
-        {/* Right Column: Metadata Sidebar */}
-        <div className="details-sidebar-panel">
-          <div className="glass-card" style={{ padding: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.05rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-              Document Metadata
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', fontSize: '0.85rem' }}>
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>File Name</div>
-                <div style={{ fontWeight: '600', color: 'var(--text-main)', wordBreak: 'break-word' }}>
-                  {file.fileName}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Format & Size</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span className={`badge badge-${file.type}`}>{file.type.toUpperCase()}</span>
-                  <span>{file.sizeFormatted}</span>
-                </div>
-              </div>
-
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>DynamoDB Record ID</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: '#818cf8' }}>
-                  {file.fileId}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>S3 Object Key</div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    background: 'var(--bg-secondary)',
-                    padding: '0.4rem 0.6rem',
-                    borderRadius: '6px',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '0.75rem',
-                    color: 'var(--text-muted)',
-                    wordBreak: 'break-all'
-                  }}
-                >
-                  <span>{file.s3Key}</span>
-                  <button
-                    onClick={handleCopyS3Key}
-                    title="Copy S3 URI"
-                    style={{ color: copied ? '#10b981' : 'var(--text-subtle)', marginLeft: '6px' }}
-                  >
-                    {copied ? <Check size={14} /> : <Copy size={14} />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Uploaded Date</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-main)' }}>
-                  <Calendar size={14} color="var(--text-subtle)" />
-                  <span>{new Date(file.uploadDate).toLocaleString()}</span>
-                </div>
-              </div>
-
-              <div>
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '2px' }}>Document Owner</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-main)' }}>
-                  <User size={14} color="var(--text-subtle)" />
-                  <span>{file.owner}</span>
-                </div>
-              </div>
-
-              {file.tags && file.tags.length > 0 && (
-                <div>
-                  <div style={{ color: 'var(--text-subtle)', fontSize: '0.75rem', marginBottom: '6px' }}>Tags</div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-                    {file.tags.map((t, idx) => (
-                      <span key={idx} className="file-tag-chip">
-                        #{t}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+        {/* Right Column: Docked AI Assistant Panel */}
+        <div className="viewer-ai-column">
+          <AIChatPanel
+            activeFile={file}
+            isDocked={true}
+            onClose={() => toggleAiChat()}
+          />
         </div>
       </div>
+
+      {/* Confirmation Modal for File Deletion */}
+      <ConfirmationModal
+        isOpen={deleteModalOpen}
+        title="Delete this document?"
+        message={`Are you sure you want to permanently delete "${file.fileName}"? This action cannot be undone.`}
+        confirmText="Delete File"
+        cancelText="Cancel"
+        confirmVariant="danger"
+        isLoading={isDeleting}
+        loadingText="Deleting..."
+        onClose={() => {
+          if (!isDeleting) setDeleteModalOpen(false);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

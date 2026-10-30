@@ -29,8 +29,8 @@ export default function Search() {
     setLoading(true);
     try {
       const searchTerm = tag ? tag : q;
-      const res = await docService.searchFiles(searchTerm, type);
-      setResults(res.data);
+      const res = await docService.searchFiles(searchTerm, { filterType: type });
+      setResults(res.data || []);
     } catch (err) {
       console.error('Search error:', err);
     } finally {
@@ -54,11 +54,9 @@ export default function Search() {
     }
   };
 
-  const handleDelete = async (fileId) => {
-    if (window.confirm('Delete this file?')) {
-      await deleteFile(fileId);
-      executeSearch(currentQuery, selectedType, currentTag);
-    }
+  const handleDelete = async (fileOrId) => {
+    await deleteFile(fileOrId);
+    executeSearch(currentQuery, selectedType, currentTag);
   };
 
   const handleToggleStar = async (fileId) => {

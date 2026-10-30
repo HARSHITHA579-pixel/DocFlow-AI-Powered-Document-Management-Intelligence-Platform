@@ -6,9 +6,11 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import UploadModal from './components/UploadModal';
+import AIChatPanel from './components/AIChatPanel';
 
 import Landing from './pages/Landing';
 import Login from './pages/Login';
+import SignUp from './pages/SignUp';
 import Dashboard from './pages/Dashboard';
 import Files from './pages/Files';
 import Search from './pages/Search';
@@ -18,8 +20,10 @@ import './App.css';
 
 function MainLayout({ children }) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const { isUploadOpen, openUpload, closeUpload } = useDocs();
+  const { isUploadOpen, openUpload, closeUpload, isAiChatOpen, activeAiDoc, closeAiChat } = useDocs();
   const location = useLocation();
+
+  const isFileDetailsPage = location.pathname.startsWith('/file/');
 
   const getPageTitle = () => {
     if (location.pathname === '/dashboard' || location.pathname === '/app') return 'Dashboard';
@@ -48,6 +52,15 @@ function MainLayout({ children }) {
 
       {/* Global Upload Modal connected to DocProvider */}
       <UploadModal isOpen={isUploadOpen} onClose={closeUpload} />
+
+      {/* Floating AI Chat Assistant Panel when open on non-details pages */}
+      {!isFileDetailsPage && isAiChatOpen && (
+        <AIChatPanel
+          activeFile={activeAiDoc}
+          isDocked={false}
+          onClose={closeAiChat}
+        />
+      )}
     </div>
   );
 }
@@ -71,6 +84,10 @@ function AppRoutes() {
 
       {/* Public Login Route with Demo Credentials */}
       <Route path="/login" element={<Login />} />
+
+      {/* Public Dedicated Multi-Step Sign Up Route */}
+      <Route path="/signup" element={<SignUp />} />
+      <Route path="/sign-up" element={<Navigate to="/signup" replace />} />
 
       {/* Public Landing / Overview Page */}
       <Route path="/landing" element={<Landing />} />

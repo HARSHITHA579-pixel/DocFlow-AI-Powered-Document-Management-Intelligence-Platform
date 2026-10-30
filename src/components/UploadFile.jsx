@@ -10,19 +10,18 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  X
+  X,
+  RotateCcw
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { useDocs } from '../context/DocContext';
-import { detectFileType, formatFileSize } from '../services/api';
+import { detectFileType, formatFileSize, sanitizeUploadError } from '../services/api';
 
 export default function UploadFile({ onUploadSuccess }) {
   const { refreshData } = useDocs();
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileDetails, setFileDetails] = useState(null);
-  const [category, setCategory] = useState('General');
-  const [tags, setTags] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -31,15 +30,6 @@ export default function UploadFile({ onUploadSuccess }) {
   const [error, setError] = useState('');
 
   const fileInputRef = useRef(null);
-
-  const categories = [
-    'General',
-    'Finance',
-    'Engineering',
-    'AI & Research',
-    'HR & Legal',
-    'Product'
-  ];
 
   const renderTypeIcon = (type) => {
     switch (type) {
@@ -57,6 +47,99 @@ export default function UploadFile({ onUploadSuccess }) {
         return <FileArchive size={22} color="#8b5cf6" />;
       default:
         return <File size={22} color="#6366f1" />;
+    }
+  };
+
+  const performUpload = async (file) => {
+    if (!file) return;
+
+    if (!supabase) {
+      setError('Storage service is temporarily unavailable.');
+      return;
+    }
+
+    setIsUploading(true);
+    setProgress(15);
+    setStatusMessage('Uploading document...');
+    setError('');
+    setUploadSuccess(false);
+
+    try {
+      // 1. Verify user has an authenticated session
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (!user || userError) {
+        setError('Authentication required. Please sign in before uploading.');
+        setIsUploading(false);
+        return;
+      }
+
+      setProgress(40);
+      setStatusMessage('Uploading document...');
+
+      // 2. Storage upload path prefixed with authenticated user ID
+      const cleanFileName = file.name.replace(/\s+/g, '_');
+      const uniqueFileName = `${Date.now()}_${cleanFileName}`;
+      const filePath = `${user.id}/${uniqueFileName}`;
+
+      // 3. Upload the actual file to Storage bucket "documents"
+      const { data: storageData, error: storageError } = await supabase.storage
+        .from('documents')
+        .upload(filePath, file, {
+          contentType: file.type || 'application/octet-stream',
+          upsert: false
+        });
+
+      if (storageError) {
+        console.error('Storage Upload Error:', storageError);
+        setError(sanitizeUploadError(storageError));
+        setIsUploading(false);
+        return;
+      }
+
+      // 4. Wait for Storage upload to succeed, then show progress
+      setProgress(75);
+      setStatusMessage('Saving document metadata...');
+
+      // 5. Insert the file metadata into public.documents with user_id, storage_path, and mime_type
+      const { error: dbError } = await supabase
+        .from('documents')
+        .insert({
+          user_id: user.id,
+          file_name: file.name,
+          storage_path: filePath,
+          mime_type: file.type || 'application/octet-stream',
+          file_size: file.size,
+        });
+
+      // 6. Check and display user-friendly error if insert fails
+      if (dbError) {
+        console.error('Database Insert Error:', dbError);
+        setError(sanitizeUploadError(dbError));
+        setIsUploading(false);
+        return;
+      }
+
+      setProgress(100);
+      setUploadSuccess(true);
+      setIsUploading(false);
+      setStatusMessage('File uploaded successfully!');
+
+      if (refreshData) {
+        await refreshData();
+      }
+
+      if (onUploadSuccess) {
+        onUploadSuccess({ filePath, fileName: file.name });
+      }
+
+      // Auto-reset after short delay so user can upload another document seamlessly
+      setTimeout(() => {
+        handleReset();
+      }, 3000);
+    } catch (err) {
+      console.error('Upload error in component:', err);
+      setIsUploading(false);
+      setError(sanitizeUploadError(err));
     }
   };
 
@@ -78,11 +161,10 @@ export default function UploadFile({ onUploadSuccess }) {
       sizeFormatted: formattedSize,
       type: detectedType
     });
-
-    setTags(`${detectedType.toUpperCase()}, Supabase`);
     setError('');
-    setUploadSuccess(false);
-    setProgress(0);
+
+    // Directly upload to backend without intermediate confirmation prompt
+    performUpload(file);
   };
 
   const handleDragOver = (e) => {
@@ -90,8 +172,7 @@ export default function UploadFile({ onUploadSuccess }) {
     setIsDragging(true);
   };
 
-  const handleDragLeave = (e) => {
-    e.preventDefault();
+  const handleDragLeave = () => {
     setIsDragging(false);
   };
 
@@ -116,91 +197,9 @@ export default function UploadFile({ onUploadSuccess }) {
     }
   };
 
-  const handleUploadSubmit = async (e) => {
-    e?.preventDefault();
-    if (!selectedFile) {
-      setError('Please select a file to upload.');
-      return;
-    }
-
-    if (!supabase) {
-      setError('Supabase client is not configured.');
-      return;
-    }
-
-    setIsUploading(true);
-    setProgress(25);
-    setStatusMessage('Uploading file to Supabase Storage ("documents" bucket)...');
-    setError('');
-
-    try {
-      const cleanFileName = selectedFile.name.replace(/\s+/g, '_');
-      const filePath = `${Date.now()}_${cleanFileName}`;
-
-      // 1. Upload the actual file to Supabase Storage bucket "documents"
-      const { data: storageData, error: storageError } = await supabase.storage
-        .from('documents')
-        .upload(filePath, selectedFile, {
-          contentType: selectedFile.type || 'application/octet-stream',
-          upsert: false
-        });
-
-      if (storageError) {
-        console.error('STORAGE UPLOAD ERROR:', storageError);
-        setError('Storage error: ' + storageError.message);
-        setIsUploading(false);
-        return;
-      }
-
-      // 2. Wait for the Storage upload to succeed, then show progress
-      setProgress(70);
-      setStatusMessage('Saving metadata in Supabase database...');
-
-      // 3. Then insert the file metadata into public.documents
-      const { error: dbError } = await supabase
-        .from('documents')
-        .insert({
-          file_name: selectedFile.name,
-          file_path: filePath,
-          file_type: selectedFile.type,
-          file_size: selectedFile.size,
-        });
-
-      // 4. Check and display the actual database error if the insert fails
-      if (dbError) {
-        console.error('DATABASE INSERT ERROR:', dbError);
-        setError('Database error: ' + dbError.message);
-        setIsUploading(false);
-        return;
-      }
-
-      setProgress(100);
-      setUploadSuccess(true);
-      setIsUploading(false);
-      setStatusMessage(`"${selectedFile.name}" uploaded to Supabase successfully!`);
-
-      if (refreshData) {
-        await refreshData();
-      }
-
-      if (onUploadSuccess) {
-        onUploadSuccess({ filePath, fileName: selectedFile.name });
-      }
-
-      // Auto-reset after short delay so user can upload another
-      setTimeout(() => {
-        handleReset();
-      }, 2500);
-    } catch (err) {
-      console.error('Upload error in component:', err);
-      setIsUploading(false);
-      setError(err.message || 'Upload failed. Please check Supabase connection.');
-    }
-  };
-
   return (
     <div className="upload-file-widget glass-card" style={{ padding: '1.5rem', marginBottom: '2rem', borderRadius: '16px', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-      {/* Upload Zone */}
+      {/* Upload Zone (shown when no file is active or in idle state) */}
       {!selectedFile && (
         <div
           className={`upload-drop-area ${isDragging ? 'drag-active' : ''}`}
@@ -236,7 +235,7 @@ export default function UploadFile({ onUploadSuccess }) {
         </div>
       )}
 
-      {/* Selected File Details & Options */}
+      {/* Selected File Details & Upload Progress State */}
       {selectedFile && (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1rem', background: 'rgba(255, 255, 255, 0.04)', borderRadius: '10px', marginBottom: '1.25rem' }}>
@@ -252,62 +251,28 @@ export default function UploadFile({ onUploadSuccess }) {
               </div>
             </div>
 
-            {!isUploading && !uploadSuccess && (
+            {!isUploading && (
               <button
                 type="button"
                 onClick={handleReset}
                 className="btn-icon"
                 style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
-                title="Remove file"
+                title="Upload another file"
               >
                 <X size={18} />
               </button>
             )}
           </div>
 
-          {/* Category selection */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '500', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
-                Document Category
-              </label>
-              <select
-                className="form-input"
-                value={category}
-                disabled={isUploading || uploadSuccess}
-                onChange={(e) => setCategory(e.target.value)}
-                style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-              >
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '500', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
-                Tags (Comma separated)
-              </label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="e.g. Invoices, Report, Contract"
-                value={tags}
-                disabled={isUploading || uploadSuccess}
-                onChange={(e) => setTags(e.target.value)}
-                style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-              />
-            </div>
-          </div>
-
-          {/* Progress bar */}
+          {/* Clean Progress bar while uploading */}
           {isUploading && (
-            <div style={{ marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
-                <span>{statusMessage}</span>
-                <span>{progress}%</span>
+            <div style={{ marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#a5b4fc', fontWeight: '500' }}>
+                  <Loader2 size={14} className="spin" />
+                  {statusMessage || 'Uploading document...'}
+                </span>
+                <span style={{ fontWeight: '600', color: 'var(--text-main)' }}>{progress}%</span>
               </div>
               <div style={{ height: '6px', width: '100%', background: 'rgba(255, 255, 255, 0.1)', borderRadius: '999px', overflow: 'hidden' }}>
                 <div
@@ -315,7 +280,7 @@ export default function UploadFile({ onUploadSuccess }) {
                     height: '100%',
                     width: `${progress}%`,
                     background: 'linear-gradient(90deg, #6366f1, #38bdf8)',
-                    transition: 'width 0.3s ease'
+                    transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
                   }}
                 />
               </div>
@@ -324,55 +289,49 @@ export default function UploadFile({ onUploadSuccess }) {
 
           {/* Success Banner */}
           {uploadSuccess && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1rem', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '8px', color: '#34d399', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
-              <CheckCircle2 size={18} />
-              <span>{statusMessage || 'Uploaded successfully to Supabase Storage!'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.85rem 1.15rem', background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '8px', color: '#34d399', fontSize: '0.88rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <CheckCircle2 size={18} />
+                <span style={{ fontWeight: '500' }}>File uploaded successfully!</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem' }}
+              >
+                Upload another
+              </button>
             </div>
           )}
 
           {/* Error Message */}
           {error && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1rem', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '8px', color: '#f87171', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
-              <AlertCircle size={18} />
-              <span>{error}</span>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.75rem 1rem', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '8px', color: '#f87171', fontSize: '0.85rem', marginBottom: '1rem' }}>
+                <AlertCircle size={18} flexShrink={0} />
+                <span>{error}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleReset}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => performUpload(selectedFile)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <RotateCcw size={14} />
+                  <span>Try Again</span>
+                </button>
+              </div>
             </div>
           )}
-
-          {/* Action Buttons */}
-          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-            {!uploadSuccess && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleReset}
-                disabled={isUploading}
-              >
-                Cancel
-              </button>
-            )}
-
-            {!uploadSuccess && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleUploadSubmit}
-                disabled={isUploading}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              >
-                {isUploading ? (
-                  <>
-                    <Loader2 size={16} className="spin" />
-                    <span>Uploading...</span>
-                  </>
-                ) : (
-                  <>
-                    <UploadCloud size={16} />
-                    <span>Upload to Supabase</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
         </div>
       )}
     </div>

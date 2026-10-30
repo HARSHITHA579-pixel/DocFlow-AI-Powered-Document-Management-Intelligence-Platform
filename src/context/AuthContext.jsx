@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { supabase } from '../lib/supabaseClient';
 
 const AuthContext = createContext();
 
@@ -10,100 +11,135 @@ export const DEMO_CREDENTIALS = {
   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80'
 };
 
+const formatUser = (sbUser) => {
+  if (!sbUser) return null;
+  const meta = sbUser.user_metadata || {};
+  const fullName = meta.full_name || meta.name || sbUser.email?.split('@')[0] || 'DocFlow User';
+  return {
+    id: sbUser.id,
+    email: sbUser.email,
+    name: fullName,
+    dob: meta.dob || '',
+    role: meta.role || 'Workspace Owner',
+    avatar: meta.avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fullName)}&backgroundColor=6366f1,8b5cf6,3b82f6`,
+    rawUser: sbUser
+  };
+};
+
 export function AuthProvider({ children }) {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    try {
-      return localStorage.getItem('docflow_authenticated') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [session, setSession] = useState(null);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem('docflow_user');
-      return stored ? JSON.parse(stored) : (
-        localStorage.getItem('docflow_authenticated') === 'true' ? {
-          id: 'user-demo-01',
-          email: DEMO_CREDENTIALS.email,
-          name: DEMO_CREDENTIALS.name,
-          role: DEMO_CREDENTIALS.role,
-          avatar: DEMO_CREDENTIALS.avatar
-        } : null
-      );
-    } catch {
-      return null;
-    }
-  });
+  // Initialize and restore session from Supabase
+  useEffect(() => {
+    let mounted = true;
 
-  const [loading, setLoading] = useState(false);
-
-  const login = useCallback(async (email, password, remember = true) => {
-    setLoading(true);
-    return new Promise((resolve, reject) => {
-      setTimeout(() => {
-        const cleanEmail = (email || '').trim().toLowerCase();
-        const cleanPass = (password || '').trim();
-
-        const isDemoEmail = cleanEmail === DEMO_CREDENTIALS.email.toLowerCase() || cleanEmail === 'admin@docflow.com' || cleanEmail === 'demo';
-        const isDemoPass = cleanPass === DEMO_CREDENTIALS.password || cleanPass.toLowerCase() === 'docflow123' || cleanPass.toLowerCase() === 'demo' || cleanPass.toLowerCase() === 'password';
-
-        // Also allow any valid non-empty credentials for smooth testing if needed, or exact demo match
-        if ((isDemoEmail && isDemoPass) || (cleanEmail.length > 3 && cleanPass.length >= 3)) {
-          const authUser = {
-            id: 'user-demo-01',
-            email: cleanEmail.includes('@') ? cleanEmail : DEMO_CREDENTIALS.email,
-            name: cleanEmail.includes('@') ? cleanEmail.split('@')[0].charAt(0).toUpperCase() + cleanEmail.split('@')[0].slice(1) : DEMO_CREDENTIALS.name,
-            role: DEMO_CREDENTIALS.role,
-            avatar: DEMO_CREDENTIALS.avatar
-          };
-
-          setIsAuthenticated(true);
-          setUser(authUser);
-
-          try {
-            if (remember) {
-              localStorage.setItem('docflow_authenticated', 'true');
-              localStorage.setItem('docflow_user', JSON.stringify(authUser));
-            } else {
-              sessionStorage.setItem('docflow_authenticated', 'true');
-              sessionStorage.setItem('docflow_user', JSON.stringify(authUser));
-            }
-          } catch (e) {
-            console.warn('Storage error:', e);
-          }
-
-          setLoading(false);
-          resolve(authUser);
-        } else {
-          setLoading(false);
-          reject(new Error('Invalid email or password'));
-        }
-      }, 250);
+    // 1. Restore existing session on mount
+    supabase.auth.getSession().then(({ data: { session: initialSession }, error }) => {
+      if (!mounted) return;
+      if (error) {
+        console.error('Error fetching Supabase session:', error);
+      }
+      setSession(initialSession);
+      setUser(formatUser(initialSession?.user));
+      setLoading(false);
+    }).catch((err) => {
+      if (!mounted) return;
+      console.warn('Failed to restore Supabase session:', err);
+      setLoading(false);
     });
+
+    // 2. Subscribe to auth state updates (SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+      if (!mounted) return;
+      setSession(currentSession);
+      setUser(formatUser(currentSession?.user));
+      setLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
   }, []);
 
-  const logout = useCallback(() => {
-    setIsAuthenticated(false);
-    setUser(null);
+  const login = useCallback(async (email, password) => {
+    setLoading(true);
     try {
-      localStorage.removeItem('docflow_authenticated');
-      localStorage.removeItem('docflow_user');
-      localStorage.removeItem('smart_doc_token');
-      sessionStorage.removeItem('docflow_authenticated');
-      sessionStorage.removeItem('docflow_user');
+      const cleanEmail = (email || '').trim().toLowerCase();
+      const exactPassword = password ?? '';
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: exactPassword
+      });
+
+      if (error) {
+        throw error;
+      }
+
+      setSession(data.session);
+      setUser(formatUser(data.user));
+      return data;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const signup = useCallback(async ({ name, email, dob, password }) => {
+    setLoading(true);
+    try {
+      const cleanName = (name || '').trim();
+      const cleanEmail = (email || '').trim().toLowerCase();
+
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          data: {
+            full_name: cleanName,
+            name: cleanName,
+            dob: dob || ''
+          }
+        }
+      });
+
+      if (error) {
+        throw error;
+      }
+
+      if (data.session) {
+        setSession(data.session);
+        setUser(formatUser(data.user));
+      }
+
+      return data;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await supabase.auth.signOut();
     } catch (e) {
-      console.warn('Storage error:', e);
+      console.warn('Supabase signOut error:', e);
+    } finally {
+      setSession(null);
+      setUser(null);
     }
   }, []);
 
   return (
     <AuthContext.Provider
       value={{
-        isAuthenticated,
+        isAuthenticated: !!session && !!user,
+        session,
         user,
         loading,
         login,
+        signup,
         logout,
         demoCredentials: DEMO_CREDENTIALS
       }}
@@ -120,3 +156,4 @@ export function useAuth() {
   }
   return context;
 }
+

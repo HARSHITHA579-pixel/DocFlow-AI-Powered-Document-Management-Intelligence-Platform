@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { docService } from "../services/api";
+import ConfirmationModal from "./ConfirmationModal";
 
 export default function FileList({ refreshTrigger }) {
     const [files, setFiles] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [targetToDelete, setTargetToDelete] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const loadFiles = async () => {
         if (!supabase) {
@@ -11,9 +15,12 @@ export default function FileList({ refreshTrigger }) {
             return;
         }
 
+        const { data: { user } } = await supabase.auth.getUser();
+        const folderToList = user?.id || "";
+
         const { data, error } = await supabase.storage
             .from("documents")
-            .list("", {
+            .list(folderToList, {
                 sortBy: {
                     column: "created_at",
                     order: "desc",
@@ -59,7 +66,6 @@ export default function FileList({ refreshTrigger }) {
         }
 
         const url = URL.createObjectURL(data);
-
         const link = document.createElement("a");
         link.href = url;
         link.download = fileName;
@@ -68,6 +74,20 @@ export default function FileList({ refreshTrigger }) {
         document.body.removeChild(link);
 
         URL.revokeObjectURL(url);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!targetToDelete || isDeleting) return;
+        setIsDeleting(true);
+        try {
+            await docService.deleteFile(targetToDelete.name);
+            setTargetToDelete(null);
+            await loadFiles();
+        } catch (err) {
+            console.error("Deletion error:", err);
+        } finally {
+            setIsDeleting(false);
+        }
     };
 
     if (loading) {
@@ -100,9 +120,31 @@ export default function FileList({ refreshTrigger }) {
                         <button onClick={() => downloadFile(file.name)}>
                             Download
                         </button>
+
+                        <button
+                            onClick={() => setTargetToDelete(file)}
+                            style={{ color: "#ef4444" }}
+                        >
+                            Delete
+                        </button>
                     </div>
                 ))
             )}
+
+            <ConfirmationModal
+                isOpen={Boolean(targetToDelete)}
+                title="Delete this file?"
+                message="Are you sure you want to delete this document? This action cannot be undone."
+                confirmText="Delete File"
+                cancelText="Cancel"
+                confirmVariant="danger"
+                isLoading={isDeleting}
+                loadingText="Deleting..."
+                onClose={() => {
+                    if (!isDeleting) setTargetToDelete(null);
+                }}
+                onConfirm={handleConfirmDelete}
+            />
         </div>
     );
 }

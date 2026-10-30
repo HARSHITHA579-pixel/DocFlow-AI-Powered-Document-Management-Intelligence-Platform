@@ -17,7 +17,7 @@ import {
   Plus
 } from 'lucide-react';
 import { useDocs } from '../context/DocContext';
-import { detectFileType, formatFileSize } from '../services/api';
+import { detectFileType, formatFileSize, sanitizeUploadError } from '../services/api';
 
 export default function UploadModal({ isOpen, onClose }) {
   const { uploadFile } = useDocs();
@@ -57,6 +57,45 @@ export default function UploadModal({ isOpen, onClose }) {
     }
   };
 
+  const startUpload = async (file, chosenCategory = category, chosenTags = tags) => {
+    if (!file) {
+      setError('Please select a valid document to upload.');
+      return;
+    }
+
+    setIsUploading(true);
+    setError('');
+    setProgress(15);
+    setStatusMessage('Uploading document...');
+
+    try {
+      const parsedTags = chosenTags
+        ? chosenTags.split(',').map((t) => t.trim()).filter(Boolean)
+        : [];
+
+      const detectedType = detectFileType(file.name, file.type);
+      const fileData = {
+        fileName: file.name,
+        size: file.size,
+        category: chosenCategory || 'General',
+        tags: parsedTags.length > 0 ? parsedTags : [chosenCategory || 'General', detectedType.toUpperCase()],
+        file
+      };
+
+      const res = await uploadFile(fileData, (percent, msg) => {
+        setProgress(percent);
+        setStatusMessage(msg);
+      });
+
+      setUploadedDoc(res.data);
+      setUploadSuccess(true);
+      setIsUploading(false);
+    } catch (err) {
+      setIsUploading(false);
+      setError(sanitizeUploadError(err));
+    }
+  };
+
   const handleFileSelect = (file) => {
     if (!file) return;
 
@@ -79,11 +118,13 @@ export default function UploadModal({ isOpen, onClose }) {
       mimeType: file.type || 'application/octet-stream'
     });
 
-    // Auto-suggest tags based on file extension
-    setTags(`${detectedType.toUpperCase()}, Cloud Upload`);
+    const defaultTags = `${detectedType.toUpperCase()}, Document`;
+    setTags(defaultTags);
     setError('');
     setUploadSuccess(false);
-    setProgress(0);
+
+    // Directly upload upon file selection without requiring secondary confirmation prompt
+    startUpload(file, category, defaultTags);
   };
 
   const handleDragOver = (e) => {
@@ -124,41 +165,8 @@ export default function UploadModal({ isOpen, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedFile) {
-      setError('Please select a valid document to upload.');
-      return;
-    }
-
-    setIsUploading(true);
-    setError('');
-    setProgress(10);
-    setStatusMessage('Preparing upload payload...');
-
-    try {
-      const parsedTags = tags
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      const fileData = {
-        fileName: selectedFile.name,
-        size: selectedFile.size,
-        category,
-        tags: parsedTags.length > 0 ? parsedTags : [category, fileDetails.type.toUpperCase()],
-        file: selectedFile
-      };
-
-      const res = await uploadFile(fileData, (percent, msg) => {
-        setProgress(percent);
-        setStatusMessage(msg);
-      });
-
-      setUploadedDoc(res.data);
-      setUploadSuccess(true);
-      setIsUploading(false);
-    } catch (err) {
-      setIsUploading(false);
-      setError('Upload failed. Please check file format and try again.');
+    if (selectedFile) {
+      startUpload(selectedFile, category, tags);
     }
   };
 
@@ -203,10 +211,10 @@ export default function UploadModal({ isOpen, onClose }) {
             </div>
 
             <h3 style={{ fontSize: '1.35rem', marginBottom: '0.4rem', color: 'var(--text-main)' }}>
-              Upload Complete!
+              File uploaded successfully!
             </h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-              <strong>{uploadedDoc?.fileName}</strong> is now securely indexed in your Smart Doc workspace.
+              <strong>{uploadedDoc?.fileName}</strong> is now securely indexed in your workspace.
             </p>
 
             {/* Quick Document Summary Preview */}
@@ -223,7 +231,7 @@ export default function UploadModal({ isOpen, onClose }) {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
                 <span className={`badge badge-${uploadedDoc?.type}`}>
-                  {uploadedDoc?.type.toUpperCase()}
+                  {uploadedDoc?.type?.toUpperCase()}
                 </span>
                 <span style={{ color: 'var(--text-muted)' }}>{uploadedDoc?.sizeFormatted}</span>
                 <span style={{ color: 'var(--text-subtle)', marginLeft: 'auto' }}>
@@ -231,7 +239,7 @@ export default function UploadModal({ isOpen, onClose }) {
                 </span>
               </div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', lineHeight: '1.45' }}>
-                {uploadedDoc?.summary}
+                {uploadedDoc?.summary || 'Document ready for search and viewing.'}
               </div>
             </div>
 
@@ -272,7 +280,7 @@ export default function UploadModal({ isOpen, onClose }) {
                     gap: '0.5rem'
                   }}
                 >
-                  <AlertCircle size={16} />
+                  <AlertCircle size={16} flexShrink={0} />
                   <span>{error}</span>
                 </div>
               )}
@@ -334,7 +342,7 @@ export default function UploadModal({ isOpen, onClose }) {
                         flexShrink: 0
                       }}
                     >
-                      {renderTypeIcon(fileDetails.type)}
+                      {renderTypeIcon(fileDetails?.type)}
                     </div>
                     <div style={{ overflow: 'hidden' }}>
                       <div
@@ -347,16 +355,16 @@ export default function UploadModal({ isOpen, onClose }) {
                           textOverflow: 'ellipsis',
                           maxWidth: '280px'
                         }}
-                        title={fileDetails.name}
+                        title={fileDetails?.name}
                       >
-                        {fileDetails.name}
+                        {fileDetails?.name}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '4px' }}>
-                        <span className={`badge badge-${fileDetails.type}`}>
-                          {fileDetails.type.toUpperCase()}
+                        <span className={`badge badge-${fileDetails?.type}`}>
+                          {fileDetails?.type?.toUpperCase()}
                         </span>
                         <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          {fileDetails.sizeFormatted}
+                          {fileDetails?.sizeFormatted}
                         </span>
                       </div>
                     </div>
@@ -380,7 +388,7 @@ export default function UploadModal({ isOpen, onClose }) {
               {isUploading && (
                 <div style={{ background: 'rgba(22, 31, 51, 0.6)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    <span style={{ fontWeight: '500', color: '#a5b4fc' }}>{statusMessage}</span>
+                    <span style={{ fontWeight: '500', color: '#a5b4fc' }}>{statusMessage || 'Uploading document...'}</span>
                     <span style={{ fontWeight: '700', color: 'var(--text-main)' }}>{progress}%</span>
                   </div>
                   <div className="storage-bar-bg" style={{ height: '8px' }}>
@@ -418,14 +426,14 @@ export default function UploadModal({ isOpen, onClose }) {
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="e.g. Q3, Invoices, Gemini, Draft"
+                  placeholder="e.g. Q3, Invoices, Contract, Draft"
                   value={tags}
                   onChange={(e) => setTags(e.target.value)}
                   disabled={isUploading}
                 />
               </div>
 
-              {/* Informational Pipeline Note */}
+              {/* Informational Workspace Note */}
               <div
                 style={{
                   background: 'rgba(99, 102, 241, 0.08)',
@@ -441,7 +449,7 @@ export default function UploadModal({ isOpen, onClose }) {
               >
                 <Sparkles size={16} color="#c084fc" />
                 <span>
-                  Files are securely stored in Supabase Storage ("documents" bucket) and indexed in Supabase database.
+                  Documents are encrypted, securely stored, and indexed in your workspace.
                 </span>
               </div>
             </div>
@@ -456,24 +464,35 @@ export default function UploadModal({ isOpen, onClose }) {
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={!selectedFile || isUploading}
-                id="submit-upload-btn"
-              >
-                {isUploading ? (
-                  <>
-                    <RefreshCw size={16} className="pulse-glow" style={{ animation: 'spin 1.5s linear infinite' }} />
-                    <span>Processing ({progress}%)...</span>
-                  </>
-                ) : (
-                  <>
-                    <UploadCloud size={16} />
-                    <span>Upload Document</span>
-                  </>
-                )}
-              </button>
+              {isUploading ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled
+                >
+                  <RefreshCw size={16} className="pulse-glow" style={{ animation: 'spin 1.5s linear infinite' }} />
+                  <span>Uploading ({progress}%)...</span>
+                </button>
+              ) : selectedFile && error ? (
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  id="submit-upload-btn"
+                >
+                  <RefreshCw size={16} />
+                  <span>Try Again</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                  id="submit-upload-btn"
+                >
+                  <UploadCloud size={16} />
+                  <span>Select Document</span>
+                </button>
+              )}
             </div>
           </form>
         )}

@@ -10,7 +10,8 @@ import {
   Download,
   Trash2,
   MoreVertical,
-  File
+  File,
+  GripVertical
 } from 'lucide-react';
 import { useDocs } from '../context/DocContext';
 import { docService } from '../services/api';
@@ -21,10 +22,16 @@ import ShareModal from './ShareModal';
 import FileInfoModal from './FileInfoModal';
 import MoveFileModal from './MoveFileModal';
 import ConfirmationModal from './ConfirmationModal';
+import AIAnalysisModal from './AIAnalysisModal';
 
 export default function FileCard({
   file,
-  viewMode = 'grid'
+  viewMode = 'grid',
+  onDelete,
+  dragHandleRef = null,
+  dragHandleProps = null,
+  isDragDisabled = false,
+  isDragging = false
 }) {
   const navigate = useNavigate();
   const threeDotsRef = useRef(null);
@@ -45,6 +52,25 @@ export default function FileCard({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeModal, setActiveModal] = useState(null); // 'rename' | 'share' | 'info' | 'move' | 'trash'
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    try {
+      if (onDelete) {
+        await onDelete(file);
+      } else {
+        await deleteFile(file);
+      }
+      setDeleteModalOpen(false);
+    } catch (err) {
+      console.error('Delete error in FileCard:', err);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   if (file.trashed) return null;
 
@@ -111,28 +137,14 @@ export default function FileCard({
   })();
 
   const handleCardClick = (e) => {
-    if (e.target.closest('button') || e.target.closest('.gdrive-context-menu-popover')) return;
+    if (isDragging) return;
+    if (e.target.closest('button') || e.target.closest('.gdrive-context-menu-popover') || e.target.closest('.card-grip-handle')) return;
 
-    // Open the REAL file in Supabase Storage directly in a new browser tab
-    if (file.publicUrl) {
-      window.open(file.publicUrl, '_blank');
-      return;
+    // Open the document in the dedicated document viewer route
+    const docId = file.id || file.fileId || file.filePath;
+    if (docId) {
+      navigate(`/file/${encodeURIComponent(docId)}`);
     }
-
-    const storagePath = file.filePath || file.rawFileName || file.fileName || file.name;
-    if (supabase) {
-      const { data } = supabase.storage
-        .from('documents')
-        .getPublicUrl(storagePath);
-
-      if (data?.publicUrl) {
-        window.open(data.publicUrl, '_blank');
-        return;
-      }
-    }
-
-    // If no public URL found, trigger direct download
-    downloadFile(file);
   };
 
   const handleCopyLink = (targetFile) => {
@@ -248,11 +260,26 @@ export default function FileCard({
       {viewMode === 'list' ? (
         /* List View Row */
         <div
-          className={`gdrive-row-card ${menuOpen ? 'menu-open' : ''}`}
+          className={`gdrive-row-card ${menuOpen ? 'menu-open' : ''} ${isDragging ? 'is-dragging' : ''}`}
           onClick={handleCardClick}
           style={{ zIndex: menuOpen ? 999 : 1, position: 'relative', cursor: 'pointer' }}
           title="Click to open file in new tab"
         >
+          <button
+            type="button"
+            ref={dragHandleRef}
+            className={`gdrive-drag-handle list-handle ${isDragDisabled ? 'disabled' : ''}`}
+            title={isDragDisabled ? "Manual reordering is disabled while filtering or sorting" : "Drag to reorder row"}
+            aria-label="Drag to reorder row"
+            style={{ cursor: isDragDisabled ? 'not-allowed' : 'grab', touchAction: 'none' }}
+            {...(!isDragDisabled && dragHandleProps ? dragHandleProps : {})}
+            onClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+            }}
+          >
+            <GripVertical size={16} style={{ pointerEvents: 'none' }} />
+          </button>
           <div className="gdrive-row-icon">
             {renderDriveIcon(file.type, 20)}
           </div>
@@ -276,7 +303,12 @@ export default function FileCard({
             {file.sizeFormatted}
           </div>
 
-          <div className="gdrive-row-actions" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="gdrive-row-actions"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               className={`gdrive-action-btn ${file.starred ? 'starred' : ''}`}
@@ -293,6 +325,16 @@ export default function FileCard({
               title="Download file"
             >
               <Download size={16} color="#94a3b8" />
+            </button>
+
+            <button
+              type="button"
+              className="gdrive-action-btn delete-btn"
+              onClick={() => setDeleteModalOpen(true)}
+              title="Delete file"
+              aria-label="Delete file"
+            >
+              <Trash2 size={16} color="#ef4444" />
             </button>
 
             <div className="gdrive-menu-trigger-container" style={{ position: 'relative', display: 'inline-flex', zIndex: menuOpen ? 1000 : 1 }}>
@@ -324,7 +366,9 @@ export default function FileCard({
                   onToggleStar={() => toggleStar(file.fileId)}
                   onMove={() => setActiveModal('move')}
                   onFileInfo={() => setActiveModal('info')}
+                  onAskAI={() => setActiveModal('ai')}
                   onMoveToTrash={() => setActiveModal('trash')}
+                  onDelete={() => setDeleteModalOpen(true)}
                   onHideSuggestion={() => hideSuggestion(file.fileId)}
                 />
               )}
@@ -334,53 +378,87 @@ export default function FileCard({
       ) : (
         /* Grid View Card */
         <div
-          className={`gdrive-file-card fade-in ${menuOpen ? 'menu-open' : ''}`}
+          className={`gdrive-file-card fade-in ${menuOpen ? 'menu-open' : ''} ${isDragging ? 'is-dragging' : ''}`}
           onClick={handleCardClick}
           style={{ zIndex: menuOpen ? 999 : 1, position: 'relative', cursor: 'pointer' }}
           title="Click to open file in new tab"
         >
           <div className="gdrive-card-header">
             <div className="gdrive-header-left">
+              <button
+                type="button"
+                ref={dragHandleRef}
+                className={`gdrive-drag-handle ${isDragDisabled ? 'disabled' : ''}`}
+                title={isDragDisabled ? "Manual reordering is disabled while filtering or sorting" : "Drag to reorder card"}
+                aria-label="Drag to reorder card"
+                style={{ cursor: isDragDisabled ? 'not-allowed' : 'grab', touchAction: 'none' }}
+                {...(!isDragDisabled && dragHandleProps ? dragHandleProps : {})}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                }}
+              >
+                <GripVertical size={16} style={{ pointerEvents: 'none' }} />
+              </button>
               {renderDriveIcon(file.type, 18)}
               <span className="gdrive-file-title" title={file.fileName}>
                 {file.fileName}
               </span>
             </div>
 
-            <div className="gdrive-menu-trigger-container" style={{ position: 'relative', display: 'inline-flex', zIndex: menuOpen ? 1000 : 1 }} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: '2px' }}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
-                ref={threeDotsRef}
-                className="gdrive-three-dots-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMenuOpen(!menuOpen);
-                }}
-                title="More actions"
-                aria-label="More actions"
+                className="gdrive-three-dots-btn delete-btn"
+                onClick={() => setDeleteModalOpen(true)}
+                title="Delete file"
+                aria-label="Delete file"
               >
-                <MoreVertical size={18} />
+                <Trash2 size={16} color="#ef4444" />
               </button>
 
-              {menuOpen && (
-                <FileContextMenu
-                  file={file}
-                  isOpen={menuOpen}
-                  onClose={() => setMenuOpen(false)}
-                  anchorRef={threeDotsRef}
-                  onOpenWith={() => handleCardClick({ target: {} })}
-                  onDownload={() => downloadFile(file)}
-                  onRename={() => setActiveModal('rename')}
-                  onCopy={() => copyFile(file.fileId)}
-                  onShare={() => setActiveModal('share')}
-                  onCopyLink={() => handleCopyLink(file)}
-                  onToggleStar={() => toggleStar(file.fileId)}
-                  onMove={() => setActiveModal('move')}
-                  onFileInfo={() => setActiveModal('info')}
-                  onMoveToTrash={() => setActiveModal('trash')}
-                  onHideSuggestion={() => hideSuggestion(file.fileId)}
-                />
-              )}
+              <div className="gdrive-menu-trigger-container" style={{ position: 'relative', display: 'inline-flex', zIndex: menuOpen ? 1000 : 1 }}>
+                <button
+                  type="button"
+                  ref={threeDotsRef}
+                  className="gdrive-three-dots-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuOpen(!menuOpen);
+                  }}
+                  title="More actions"
+                  aria-label="More actions"
+                >
+                  <MoreVertical size={18} />
+                </button>
+
+                {menuOpen && (
+                  <FileContextMenu
+                    file={file}
+                    isOpen={menuOpen}
+                    onClose={() => setMenuOpen(false)}
+                    anchorRef={threeDotsRef}
+                    onOpenWith={() => handleCardClick({ target: {} })}
+                    onDownload={() => downloadFile(file)}
+                    onRename={() => setActiveModal('rename')}
+                    onCopy={() => copyFile(file.fileId)}
+                    onShare={() => setActiveModal('share')}
+                    onCopyLink={() => handleCopyLink(file)}
+                    onToggleStar={() => toggleStar(file.fileId)}
+                    onMove={() => setActiveModal('move')}
+                    onFileInfo={() => setActiveModal('info')}
+                    onAskAI={() => setActiveModal('ai')}
+                    onMoveToTrash={() => setActiveModal('trash')}
+                    onDelete={() => setDeleteModalOpen(true)}
+                    onHideSuggestion={() => hideSuggestion(file.fileId)}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
@@ -435,6 +513,12 @@ export default function FileCard({
         onMove={moveFile}
       />
 
+      <AIAnalysisModal
+        file={file}
+        isOpen={activeModal === 'ai'}
+        onClose={() => setActiveModal(null)}
+      />
+
       <ConfirmationModal
         isOpen={activeModal === 'trash'}
         title="Move to trash?"
@@ -443,6 +527,21 @@ export default function FileCard({
         confirmVariant="danger"
         onClose={() => setActiveModal(null)}
         onConfirm={() => moveToTrash(file.fileId)}
+      />
+
+      <ConfirmationModal
+        isOpen={deleteModalOpen}
+        title="Delete this file?"
+        message="Are you sure you want to delete this document? This action cannot be undone."
+        confirmText="Delete File"
+        cancelText="Cancel"
+        confirmVariant="danger"
+        isLoading={isDeleting}
+        loadingText="Deleting..."
+        onClose={() => {
+          if (!isDeleting) setDeleteModalOpen(false);
+        }}
+        onConfirm={handleConfirmDelete}
       />
     </>
   );

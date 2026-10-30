@@ -1,23 +1,19 @@
 import React from 'react';
-import { NavLink, Link, useNavigate } from 'react-router-dom';
+import { NavLink, Link } from 'react-router-dom';
 import {
-  FileText,
   LayoutDashboard,
   FolderKanban,
   Search as SearchIcon,
   Star,
   HardDrive,
   Upload,
-  Sparkles,
   X,
-  Layers,
-  Database
+  Layers
 } from 'lucide-react';
 import { useDocs } from '../context/DocContext';
 import { useAuth } from '../context/AuthContext';
 
 export default function Sidebar({ mobileOpen, onCloseSidebar, onOpenUpload }) {
-  const navigate = useNavigate();
   const { stats } = useDocs();
   const { user } = useAuth();
 
@@ -110,31 +106,6 @@ export default function Sidebar({ mobileOpen, onCloseSidebar, onOpenUpload }) {
             <Star size={18} />
             <span>Starred Docs</span>
           </NavLink>
-
-          <div className="sidebar-section-title">Cloud Pipeline</div>
-
-          <div
-            className="sidebar-link"
-            style={{ cursor: 'pointer' }}
-            onClick={() => {
-              navigate('/search?tag=Gemini');
-              onCloseSidebar();
-            }}
-          >
-            <Sparkles size={18} color="#c084fc" />
-            <span>AI Summaries</span>
-            <span className="link-badge" style={{ background: 'rgba(192, 132, 252, 0.15)', color: '#d8b4fe' }}>
-              Gemini
-            </span>
-          </div>
-
-          <div className="sidebar-link" style={{ opacity: 0.85 }}>
-            <Database size={18} color="#38bdf8" />
-            <span>S3 + DynamoDB</span>
-            <span className="link-badge" style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8' }}>
-              Ready
-            </span>
-          </div>
         </nav>
 
         <div className="sidebar-storage">
