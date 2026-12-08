@@ -8,6 +8,55 @@ DocFlow AI brings document management and AI-powered information retrieval into 
 The goal is simple: **Make Documents Intelligent.**
 
 ---
+## How DocFlow AI Works — System Architecture
+
+The architecture combines document ingestion, cloud storage, retrieval, and AI-powered response generation.
+
+
+### System Architecture
+
+```mermaid
+flowchart TD
+    %% Application Layer
+    A["User<br/>Upload PDF and Image Documents"]
+    B["Web Application<br/>React + Vite"]
+    C["Authentication<br/>Supabase Auth"]
+    D["Cloud Storage<br/>Supabase Storage"]
+
+    A --> B
+    B --> C
+    C --> D
+
+    %% Backend and Data Layer
+    D --> E["Document Management<br/>Upload, Delete and Reorder"]
+    E --> F["Database<br/>Supabase PostgreSQL"]
+    F --> G["Document Metadata<br/>Sort Order and Document Records"]
+
+    %% AI Intelligence Layer
+    G --> H["AI Integration<br/>Supabase Edge Functions"]
+    H --> I["Gemini AI<br/>Google Gemini API"]
+
+    %% User-facing Capabilities
+    I --> J["AI-Powered Search<br/>Retrieve Relevant Information"]
+    I --> K["Document Understanding<br/>Context-Aware Responses"]
+    I --> L["Document Intelligence<br/>AI-Assisted Information Retrieval"]
+
+    %% Styling
+    classDef application fill:#e8f2ff,stroke:#3978bd,color:#172b50,stroke-width:1.5px
+    classDef authentication fill:#eee9ff,stroke:#8065c5,color:#30245c,stroke-width:1.5px
+    classDef storage fill:#e2f5e9,stroke:#35966b,color:#174c35,stroke-width:1.5px
+    classDef database fill:#fce3e9,stroke:#ce6681,color:#632a3a,stroke-width:1.5px
+    classDef ai fill:#fff1d6,stroke:#d59b36,color:#68440b,stroke-width:1.5px
+    classDef features fill:#e4f4f0,stroke:#399b85,color:#174d40,stroke-width:1.5px
+
+    class A,B application
+    class C authentication
+    class D,E storage
+    class F,G database
+    class H,I ai
+    class J,K,L features
+```
+---
 
 ## The Problem
 
@@ -61,56 +110,6 @@ The RAG pipeline retrieves relevant information and uses it as context for AI-po
 **Result:** Instead of manually going through multiple documents, users can interact with their document collection and retrieve relevant information more efficiently.
 
 ---
-
-## How DocFlow AI Works — System Architecture
-
-The architecture combines document ingestion, cloud storage, retrieval, and AI-powered response generation.
-
-
-### System Architecture
-
-```mermaid
-flowchart TD
-    %% Application Layer
-    A["User<br/>Upload PDF and Image Documents"]
-    B["Web Application<br/>React + Vite"]
-    C["Authentication<br/>Supabase Auth"]
-    D["Cloud Storage<br/>Supabase Storage"]
-
-    A --> B
-    B --> C
-    C --> D
-
-    %% Backend and Data Layer
-    D --> E["Document Management<br/>Upload, Delete and Reorder"]
-    E --> F["Database<br/>Supabase PostgreSQL"]
-    F --> G["Document Metadata<br/>Sort Order and Document Records"]
-
-    %% AI Intelligence Layer
-    G --> H["AI Integration<br/>Supabase Edge Functions"]
-    H --> I["Gemini AI<br/>Google Gemini API"]
-
-    %% User-facing Capabilities
-    I --> J["AI-Powered Search<br/>Retrieve Relevant Information"]
-    I --> K["Document Understanding<br/>Context-Aware Responses"]
-    I --> L["Document Intelligence<br/>AI-Assisted Information Retrieval"]
-
-    %% Styling
-    classDef application fill:#e8f2ff,stroke:#3978bd,color:#172b50,stroke-width:1.5px
-    classDef authentication fill:#eee9ff,stroke:#8065c5,color:#30245c,stroke-width:1.5px
-    classDef storage fill:#e2f5e9,stroke:#35966b,color:#174c35,stroke-width:1.5px
-    classDef database fill:#fce3e9,stroke:#ce6681,color:#632a3a,stroke-width:1.5px
-    classDef ai fill:#fff1d6,stroke:#d59b36,color:#68440b,stroke-width:1.5px
-    classDef features fill:#e4f4f0,stroke:#399b85,color:#174d40,stroke-width:1.5px
-
-    class A,B application
-    class C authentication
-    class D,E storage
-    class F,G database
-    class H,I ai
-    class J,K,L features
-```
-
 
 ### Architecture Components
 
